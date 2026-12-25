@@ -45,6 +45,7 @@ mod conflict_dialog;
 mod conflicts;
 mod copying;
 mod custom;
+pub(crate) mod delete_guard;
 mod details;
 mod dimensions;
 mod dnd;
@@ -167,7 +168,7 @@ pub(crate) use top_bar::{
 
 // The confirmation's keys, which the Recycle Bin's confirmation uses too (#844).
 pub(crate) use bar_layout::edit_layout_button;
-pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys};
+pub(crate) use confirm::{ConfirmButton, ConfirmKeys, confirm_keys, delete_count_text};
 // What the Properties window asks before and after a rename, as the list does.
 pub(crate) use confirm::{admin_item, extension_changed};
 pub(crate) use conflicts::Answers;

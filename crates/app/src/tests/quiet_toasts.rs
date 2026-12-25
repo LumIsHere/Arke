@@ -156,7 +156,8 @@ fn a_permanent_delete_shows_no_toast(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\qp"));
     wait_watcher(&fs, dir_path);
 
-    cx.simulate_keystrokes("down shift-delete enter");
+    cx.simulate_keystrokes("down shift-delete");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     wait_until(cx, &view, "deleted", |v| {
         v.running.count() == 0 && names(v).is_empty()
     });

@@ -205,7 +205,7 @@ fn adds_an_sftp_location_and_works_in_it(cx: &mut TestAppContext) {
         "no confirmation before a permanent delete"
     );
     assert!(root.join("hello.txt").exists());
-    cx.simulate_keystrokes("enter");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     wait(cx, "deleted on the server", &|_| {
         !root.join("hello.txt").exists()
     });
@@ -993,8 +993,9 @@ fn a_change_in_one_pane_reaches_the_other_pane_on_the_same_server_folder(cx: &mu
         paths: vec![Path::new(SERVER).join("a.txt")],
         recycle: false,
     };
-    // As the error's Retry runs one: in the folder shown, with no question.
+    // A retry asks again, then both panes must see what was deleted.
     left.update(cx, |v, cx| v.retry_op(delete, cx));
+    super::dialog_keys::confirm_small_delete(&left, cx);
     wait_until(cx, &left, "gone where it was deleted", |v| {
         names(v) == ["b.txt"]
     });

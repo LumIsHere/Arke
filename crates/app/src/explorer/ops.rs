@@ -2764,14 +2764,6 @@ impl Explorer {
             announce: recycle.then_some(Announce::Recycled(paths.len())),
             ..OpFollowUp::default()
         };
-        // Permanent delete always confirms since it can't be recovered. Recycling doesn't by
-        // default
-        // (Ctrl+Z undoes it) unless the setting asks to.
-        let ask = recycle
-            && crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .confirm_recycle;
         // Network shares, USB sticks and the like have no Recycle Bin: Windows would delete
         // those permanently, so say so and ask first, like a permanent delete.
         let (paths, no_bin): (Vec<PathBuf>, Vec<PathBuf>) = if recycle {
@@ -2791,8 +2783,6 @@ impl Explorer {
             );
         } else if !recycle {
             self.ask_delete_permanently(paths, follow, window, cx);
-        } else if ask {
-            self.ask_recycle(paths, follow, window, cx);
         } else {
             self.run_op(FileOp::Delete { paths, recycle }, follow, cx);
             return true;
@@ -4017,7 +4007,7 @@ impl Explorer {
     }
 
     /// Runs a failed operation again on the items that failed (the error toast's and the
-    /// operation center's Retry). Permanent deletes were confirmed the first time.
+    /// operation center's Retry). Permanent deletes are recounted and require fresh consent.
     pub(crate) fn retry_op(&mut self, op: FileOp, cx: &mut Context<Self>) {
         self.error = None;
         self.error_action = None;
@@ -4033,7 +4023,13 @@ impl Explorer {
             announce,
             ..OpFollowUp::default()
         };
-        self.run_op(op, follow, cx);
+        match op {
+            FileOp::Delete {
+                paths,
+                recycle: false,
+            } => self.ask_retry_delete(paths, follow, cx),
+            op => self.run_op(op, follow, cx),
+        }
     }
 
     /// Runs an operation as administrator (#586): a copy or move settles its name conflicts with

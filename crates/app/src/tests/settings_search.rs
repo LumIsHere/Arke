@@ -300,7 +300,6 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.queue_same_drive",
                 "settings.verify_copies",
                 "settings.fast_recycle",
-                "settings.confirm_recycle",
                 "settings.warn_extension",
             ],
         ),

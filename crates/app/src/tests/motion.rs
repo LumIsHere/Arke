@@ -296,7 +296,8 @@ fn cancelled_confirmation_fades_out(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (false, true), "cancelled, fading out");
     after_exit(cx);
     assert_eq!(state(cx), (false, false));
-    cx.simulate_keystrokes("shift-delete enter");
+    cx.simulate_keystrokes("shift-delete");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     assert_eq!(state(cx), (false, false), "confirming leaves no ghost");
 }
 

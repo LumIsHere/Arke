@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! Confirmation dialogs: before recycling (when enabled), before deleting permanently, on
+//! Confirmation dialogs: before deleting permanently, on
 //! extension changes, on a rename onto a taken name (`ops/taken_name.rs`), and about items a copy
 //! or move kept back because the destination can't keep some of their properties. The name
 //! conflict dialog of copies and moves (`conflict_dialog.rs`) keeps its state here too, so either
@@ -17,6 +17,7 @@
 //! The question about items that don't fit the Recycle Bin (#1132) comes unasked for, to a delete
 //! meant to be undoable: it opens on Cancel, and Y does nothing. Where some items do fit, a third
 //! button between the two deletes only those.
+//! Delete confirmations are the exception to keyboard activation: only a pointer can confirm.
 //! Permanent delete always asks here, so the Windows copy engine never shows its own prompt.
 //!
 //! The keys are [`ConfirmKeys`], given to the dialog by [`confirm_keys`]: the Recycle Bin's
@@ -24,6 +25,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{
     App, ClickEvent, Context, FocusHandle, KeyBinding, KeyDownEvent, KeyUpEvent, SharedString,
@@ -33,6 +35,7 @@ use rust_i18n::t;
 
 use super::Explorer;
 use super::bin_ask;
+use super::delete_guard::{Advance, DeleteCount, DeleteGuard, count_delete};
 use super::ops::{OpFollowUp, PropertiesAsk, TakenName};
 use crate::components::dialog::{DialogNext, DialogPrev};
 use crate::shell::{BinAnswer, BinQuestion, FileOp};
@@ -90,6 +93,7 @@ pub(crate) struct ConfirmKeys {
     default: ConfirmButton,
     /// Space went down on this button: drawn pressed, and its release presses it.
     space_down: Option<ConfirmButton>,
+    pointer_only: bool,
 }
 
 impl ConfirmKeys {
@@ -101,7 +105,14 @@ impl ConfirmKeys {
             between: cx.focus_handle(),
             default: ConfirmButton::Ok,
             space_down: None,
+            pointer_only: false,
         }
+    }
+
+    /// Irreversible actions must be confirmed by a pointer; cancelling still works with keys.
+    pub(crate) fn set_pointer_only(&mut self, enabled: bool) {
+        self.pointer_only = enabled;
+        self.space_down = None;
     }
 
     /// The button the keyboard is on.
@@ -143,11 +154,15 @@ pub(crate) fn confirm_keys<T: 'static>(
     dialog
         .key_context(CONTEXT)
         .on_action(cx.listener(move |this, _: &ConfirmOk, window, cx| {
-            let default = keys(this).map_or(ConfirmButton::Ok, |keys| keys.default);
-            press(this, default, window, cx);
+            if let Some(keys) = keys(this)
+                && (!keys.pointer_only || keys.default == ConfirmButton::Cancel)
+            {
+                let button = keys.default;
+                press(this, button, window, cx);
+            }
         }))
         .on_action(cx.listener(move |this, _: &ConfirmYes, window, cx| {
-            if keys(this).is_some_and(|keys| keys.default == ConfirmButton::Ok) {
+            if keys(this).is_some_and(|keys| !keys.pointer_only && keys.default == ConfirmButton::Ok) {
                 press(this, ConfirmButton::Ok, window, cx);
             }
         }))
@@ -213,6 +228,7 @@ fn confirm_key_down<T: 'static>(
             // The button shows pressed while the key is down (a held key repeats: once).
             if confirm.space_down.is_none()
                 && let Some(button) = confirm.keyboard_on(window)
+                && (!confirm.pointer_only || button == ConfirmButton::Cancel)
             {
                 confirm.space_down = Some(button);
                 cx.notify();
@@ -221,7 +237,9 @@ fn confirm_key_down<T: 'static>(
         "enter" if plain => {
             if let Some(button) = confirm.keyboard_on(window) {
                 cx.stop_propagation();
-                press(this, button, window, cx);
+                if !confirm.pointer_only || button == ConfirmButton::Cancel {
+                    press(this, button, window, cx);
+                }
             }
         }
         _ => {
@@ -251,7 +269,9 @@ fn confirm_key_up<T: 'static>(
         return;
     };
     cx.stop_propagation();
-    if confirm.keyboard_on(window) == Some(pressed) {
+    if confirm.keyboard_on(window) == Some(pressed)
+        && (!confirm.pointer_only || pressed == ConfirmButton::Cancel)
+    {
         press(this, pressed, window, cx);
     } else {
         cx.notify();
@@ -341,6 +361,7 @@ pub(crate) struct Confirm {
     action: ConfirmAction,
     /// Its focus handles and the button Space is held on.
     keys: ConfirmKeys,
+    guard: Option<DeleteGuard>,
 }
 
 /// The confirmation dialog's own state: the one open and a cancelled one fading out. Only this
@@ -354,6 +375,7 @@ pub(crate) struct ConfirmDialog {
     pub(super) conflicts: super::conflict_dialog::Asks,
     /// Deletes waiting to ask about items that don't fit the Recycle Bin.
     bin_asks: VecDeque<Box<bin_ask::Ask>>,
+    retry_deletes: VecDeque<(Vec<PathBuf>, OpFollowUp)>,
 }
 
 impl ConfirmDialog {
@@ -363,6 +385,7 @@ impl ConfirmDialog {
             closing: None,
             conflicts: super::conflict_dialog::Asks::new(),
             bin_asks: VecDeque::new(),
+            retry_deletes: VecDeque::new(),
         }
     }
 
@@ -383,7 +406,56 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keys = ConfirmKeys::new(cx);
+        let paths = match &action {
+            ConfirmAction::Op(
+                FileOp::Delete {
+                    paths,
+                    recycle: false,
+                },
+                _,
+            ) => Some(paths),
+            ConfirmAction::NoBin { purge, .. } => Some(purge),
+            ConfirmAction::Bin(ask) => Some(&ask.question.over),
+            _ => None,
+        };
+        let guard = paths.map(|paths| {
+            let guard = DeleteGuard::new(cx.background_executor().now());
+            let id = guard.id();
+            let fs = self.services.fs.clone();
+            let paths = paths.clone();
+            // The Fs contract disallows access on the UI thread, including under GPUI's
+            // single-threaded test executor. Dropping the sender fails closed to a bulk ask.
+            let (report, count) = flume::bounded(1);
+            super::spawn_thread("classify-delete", move || {
+                let _ = report.send(count_delete(fs.as_ref(), &paths));
+            });
+            cx.spawn(async move |this, cx| {
+                let counted = count.recv_async().await.unwrap_or(DeleteCount::AtLeast(0));
+                let _ = this.update(cx, |this, cx| {
+                    let Some(guard) = this
+                        .confirm_dialog
+                        .open
+                        .as_mut()
+                        .and_then(|c| c.guard.as_mut())
+                    else {
+                        return;
+                    };
+                    if guard.id() != id {
+                        return;
+                    }
+                    guard.set_count(counted, cx.background_executor().now());
+                    let step = guard.step();
+                    if guard.locked(cx.background_executor().now()) {
+                        Self::redraw_delete_countdown(id, step, cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            guard
+        });
+        let mut keys = ConfirmKeys::new(cx);
+        keys.set_pointer_only(guard.is_some());
         // The keyboard starts on the confirm button, as in File Explorer.
         window.focus(&keys.ok, cx);
         self.confirm_dialog.open = Some(Confirm {
@@ -393,8 +465,38 @@ impl Explorer {
             danger,
             action,
             keys,
+            guard,
         });
         cx.notify();
+    }
+
+    /// Timers only redraw labels and enable the button; they can never submit a decision.
+    fn redraw_delete_countdown(id: u64, step: u8, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let again = this.update(cx, |this, cx| {
+                    let Some(guard) = this
+                        .confirm_dialog
+                        .open
+                        .as_ref()
+                        .and_then(|c| c.guard.as_ref())
+                    else {
+                        return false;
+                    };
+                    if (guard.id(), guard.step()) != (id, step) {
+                        return false;
+                    }
+                    let again = guard.locked(cx.background_executor().now());
+                    cx.notify();
+                    again
+                });
+                if !matches!(again, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Always ask before a permanent delete (replaces the Windows prompt).
@@ -502,24 +604,29 @@ impl Explorer {
         }
     }
 
-    /// Closes the question about items that don't fit the Recycle Bin with `answer`, and the delete
-    /// waiting for it goes on. Nothing without that question.
-    pub(crate) fn answer_bin(
-        &mut self,
-        answer: BinAnswer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(confirm) = self
-            .confirm_dialog
-            .open
-            .take_if(|confirm| matches!(confirm.action, ConfirmAction::Bin(_)))
-            && let ConfirmAction::Bin(ask) = confirm.action
+    /// Recycle only the fitting items without authorizing permanent deletion.
+    fn recycle_fitting_only(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(confirm) = self.confirm_dialog.open.take_if(|confirm| {
+            matches!(&confirm.action, ConfirmAction::Bin(ask) if ask.question.fitting() > 0)
+                && confirm.guard.as_ref().is_some_and(|guard| guard.id() == id)
+        }) && let ConfirmAction::Bin(ask) = confirm.action
         {
-            ask.answer(answer);
+            ask.answer(BinAnswer::Fitting);
             window.focus(&self.list_focus, cx);
             cx.notify();
         }
+    }
+
+    /// Retrying a previously approved delete is a new decision: directory contents may have changed.
+    pub(super) fn ask_retry_delete(
+        &mut self,
+        paths: Vec<PathBuf>,
+        follow: OpFollowUp,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_dialog.retry_deletes.push_back((paths, follow));
+        cx.emit(super::ExplorerEvent::ConflictAsked);
+        cx.notify();
     }
 
     /// Asks about the items a recycle kept back as too big for the Recycle Bin, or (off Windows)
@@ -530,10 +637,11 @@ impl Explorer {
         if self.confirm_dialog.is_open() {
             return;
         }
-        let Some((purge, follow, why)) = self.too_big_ask.take() else {
-            return;
-        };
-        self.ask_no_recycle_bin(Vec::new(), purge, why, follow, window, cx);
+        if let Some((purge, follow, why)) = self.too_big_ask.take() {
+            self.ask_no_recycle_bin(Vec::new(), purge, why, follow, window, cx);
+        } else if let Some((paths, follow)) = self.confirm_dialog.retry_deletes.pop_front() {
+            self.ask_delete_permanently(paths, follow, window, cx);
+        }
     }
 
     /// Asks whether to get the remote file a server sent on to another server from there
@@ -610,41 +718,6 @@ impl Explorer {
             ok,
             false,
             ConfirmAction::DropProperties(Box::new(ask)),
-            window,
-            cx,
-        );
-    }
-
-    /// Ask once before recycling (when "Confirm before deleting" is on).
-    pub(super) fn ask_recycle(
-        &mut self,
-        paths: Vec<PathBuf>,
-        follow: OpFollowUp,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let body = match paths.as_slice() {
-            [one] => t!(
-                "confirm.recycle_one",
-                name = one
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            ),
-            many => t!("confirm.recycle_many", count = many.len()),
-        }
-        .into_owned();
-        self.ask(
-            t!("confirm.recycle_title").into_owned(),
-            body,
-            t!("confirm.recycle_ok").into_owned(),
-            true,
-            ConfirmAction::Op(
-                FileOp::Delete {
-                    paths,
-                    recycle: true,
-                },
-                follow,
-            ),
             window,
             cx,
         );
@@ -763,7 +836,36 @@ impl Explorer {
     }
 
     /// Runs the open dialog's action.
-    fn confirm_ok(&mut self, _: &ConfirmOk, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_ok(
+        &mut self,
+        pointer: Option<(u64, u8)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.confirm_dialog.open.as_mut() else {
+            return;
+        };
+        // Check at dispatch, not just while drawing. A key or a callback from an old
+        // dialog/step cannot confirm, even when a later button happens to be enabled.
+        if let Some(guard) = &mut open.guard {
+            if pointer != Some((guard.id(), guard.step())) {
+                return;
+            }
+            let now = cx.background_executor().now();
+            match guard.advance(now) {
+                Advance::Locked => return,
+                Advance::Next => {
+                    if guard.locked(now) {
+                        Self::redraw_delete_countdown(guard.id(), guard.step(), cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                Advance::Confirmed => {}
+            }
+        } else if pointer.is_some() {
+            return;
+        }
         // Run as administrator: the dialog stays up, waiting on the system's prompt.
         if let Some(confirm) = self.confirm_dialog.open.as_mut()
             && let ConfirmAction::Elevate(dialog) = &mut confirm.action
@@ -776,7 +878,6 @@ impl Explorer {
             cx.notify();
             return;
         }
-        self.answer_bin(BinAnswer::All, window, cx);
         let Some(confirm) = self.confirm_dialog.open.take() else {
             return;
         };
@@ -811,8 +912,8 @@ impl Explorer {
             }
             ConfirmAction::DropProperties(ask) => self.run_without_properties(*ask, cx),
             ConfirmAction::TakenName(taken) => self.taken_name_agreed(*taken, cx),
-            // Both answered above.
-            ConfirmAction::Elevate(_) | ConfirmAction::Bin(_) => {}
+            ConfirmAction::Bin(ask) => ask.answer(BinAnswer::All),
+            ConfirmAction::Elevate(_) => {}
             ConfirmAction::Redirect { path, server } => {
                 crate::remote_shell::allow_redirect(&self.services.remotes, &path, &server, cx);
                 self.open_file(path, cx);
@@ -829,9 +930,10 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         match button {
-            ConfirmButton::Ok => self.confirm_ok(&ConfirmOk, window, cx),
+            ConfirmButton::Ok => self.confirm_ok(None, window, cx),
             ConfirmButton::Cancel => self.confirm_cancel(&ConfirmCancel, window, cx),
-            ConfirmButton::Between => self.answer_bin(BinAnswer::Fitting, window, cx),
+            // The middle button belongs only to a delete dialog and is pointer-only.
+            ConfirmButton::Between => {}
         }
     }
 
@@ -894,6 +996,24 @@ impl Explorer {
             .open
             .as_ref()
             .map(|c| c.title.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delete_classified(&self) -> bool {
+        self.confirm_dialog
+            .open
+            .as_ref()
+            .and_then(|c| c.guard.as_ref())
+            .is_some_and(|g| !g.is_counting())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn confirm_delete_count(&self) -> Option<String> {
+        self.confirm_dialog
+            .open
+            .as_ref()
+            .and_then(|c| c.guard.as_ref())
+            .map(delete_count_text)
     }
 
     /// The open confirmation's text (tests).
@@ -972,7 +1092,20 @@ impl Explorer {
             ConfirmAction::Elevate(dialog) => Some(dialog.as_ref()),
             _ => None,
         };
-        let waiting = admin.is_some_and(|d| d.wait != AdminWait::Asking);
+        let waiting = leaving.is_some() || admin.is_some_and(|d| d.wait != AdminWait::Asking);
+        let now = cx.background_executor().now();
+        let token = confirm
+            .guard
+            .as_ref()
+            .map(|guard| (guard.id(), guard.step()));
+        let guarded_wait = confirm
+            .guard
+            .as_ref()
+            .is_some_and(|guard| guard.locked(now));
+        let ok = confirm.guard.as_ref().map_or_else(
+            || confirm.ok.clone(),
+            |guard| guard.label(&confirm.ok, now).into(),
+        );
         // Items that don't fit the Recycle Bin (#1132): the first few by name, and a third answer
         // where some items do fit.
         let bin = match &confirm.action {
@@ -980,22 +1113,28 @@ impl Explorer {
             _ => None,
         };
         let some_fit = bin.is_some_and(|ask| ask.question.fitting() > 0);
+        let count_text = confirm.guard.as_ref().map(delete_count_text);
+        let description: SharedString = count_text.as_ref().map_or_else(
+            || confirm.body.clone(),
+            |count| format!("{}\n\n{}", confirm.body, count).into(),
+        );
         let dialog = Dialog::new("confirm", confirm.title.clone())
             .alert(true)
             .when(admin.is_none() && !some_fit, |d| {
-                d.message(confirm.body.clone())
+                d.message(description.clone())
             })
             .children(admin.map(|dialog| admin_item(&dialog.op, dialog.kind, waiting)))
             // What is lost stands over the items it is about, and where the others go under them;
             // a screen reader reads both at once, as the dialog's description.
             .when_some(bin.filter(|_| some_fit), |d, ask| {
-                d.aria_description(confirm.body.clone())
+                d.aria_description(description.clone())
                     .child(bin_line(bin_lost(&ask.question)))
             })
             .children(bin.filter(|ask| !ask.named.is_empty()).map(bin_items))
             .when_some(bin.filter(|_| some_fit), |d, ask| {
                 d.child(bin_line(bin_rest(&ask.question)))
             })
+            .when_some(count_text.filter(|_| some_fit), |d, count| d.child(bin_line(count)))
             .viewport(viewport)
             .leaving(leaving)
             .focus_scope(&confirm.keys.scope);
@@ -1023,25 +1162,39 @@ impl Explorer {
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.confirm_cancel(&ConfirmCancel, window, cx);
                             })),
-                        Button::new("confirm-ok", confirm.ok.clone())
+                        Button::new("confirm-ok", ok)
                             .when(admin.is_some(), Button::uac_shield)
-                            .disabled(waiting)
+                            .disabled(waiting || guarded_wait)
                             .track_focus(&confirm.keys.ok)
                             .when(confirm.keys.pressed(ConfirmButton::Ok), |b| b.bg(pressed))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.confirm_ok(&ConfirmOk, window, cx);
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                if token.is_none()
+                                    || matches!(event, ClickEvent::Mouse(_) | ClickEvent::Touch(_))
+                                {
+                                    this.confirm_ok(token, window, cx);
+                                }
                             })),
                     )
                     .when(some_fit, |buttons| {
                         buttons.between(
                             Button::new("confirm-between", t!("confirm.bin_fitting").into_owned())
+                                .disabled(waiting)
                                 .track_focus(&confirm.keys.between)
                                 .when(confirm.keys.pressed(ConfirmButton::Between), |b| {
                                     b.bg(theme::wash_strong())
                                 })
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.answer_bin(BinAnswer::Fitting, window, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, event: &ClickEvent, window, cx| {
+                                        if let Some((id, _)) = token
+                                            && matches!(
+                                                event,
+                                                ClickEvent::Mouse(_) | ClickEvent::Touch(_)
+                                            )
+                                        {
+                                            this.recycle_fitting_only(id, window, cx);
+                                        }
+                                    },
+                                )),
                         )
                     })
                     .danger(confirm.danger)
@@ -1052,6 +1205,24 @@ impl Explorer {
         .with_priority(2)
         .into_any_element()
     }
+}
+
+/// Count of files whose deletion will be permanent, not just top-level selected items.
+/// A partial scan never masquerades as an exact count.
+pub(crate) fn delete_count_text(guard: &DeleteGuard) -> String {
+    match guard.count() {
+        None => t!("confirm.delete_count_pending"),
+        Some(DeleteCount::Exact(n)) => t!(
+            "confirm.delete_count",
+            count = arke_core::format::format_count(n)
+        ),
+        Some(DeleteCount::AtLeast(0)) => t!("confirm.delete_count_unknown"),
+        Some(DeleteCount::AtLeast(n)) => t!(
+            "confirm.delete_count_lower_bound",
+            count = arke_core::format::format_count(n)
+        ),
+    }
+    .into_owned()
 }
 
 /// The item the dialog asking for administrator permission is about: its icon, its name and,

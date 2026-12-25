@@ -63,7 +63,11 @@ fn delete<S: AsRef<str>>(names: &[S], recycle: bool) -> FileOp {
 }
 
 fn answer(view: &Entity<Explorer>, cx: &mut VisualTestContext, answer: BinAnswer) {
-    cx.update(|window, cx| view.update(cx, |v, cx| v.answer_bin(answer, window, cx)));
+    match answer {
+        BinAnswer::All => super::dialog_keys::confirm_small_delete(view, cx),
+        BinAnswer::Fitting => super::dialog_keys::click_delete_button(cx, "confirm-between"),
+        BinAnswer::Cancel => cx.simulate_keystrokes("escape"),
+    }
 }
 
 /// The delete and what follows it are over, and nothing more is asked.
@@ -165,7 +169,7 @@ fn with_nothing_that_fits_there_are_two_answers(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("confirm-between").is_none());
     assert!(cx.debug_bounds("confirm-bin-item-2").is_some());
     assert!(cx.debug_bounds("confirm-bin-more").is_none());
-    cx.simulate_keystrokes("right enter");
+    answer(&view, cx, BinAnswer::All);
     over(&view, cx, &[]);
     assert_eq!(shell.ops(), [delete(&names, false)]);
 }
@@ -222,8 +226,8 @@ fn enter_is_a_no(cx: &mut TestAppContext) {
 fn only_what_fits_leaves_the_rest(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = delete_twenty(cx, &shell);
-    // From Cancel to the button beside it.
-    cx.simulate_keystrokes("right enter");
+    // This reversible choice can be clicked immediately.
+    answer(&view, cx, BinAnswer::Fitting);
     let names = twenty();
     over(&view, cx, &names[9..]);
     assert_eq!(shell.ops(), [delete(&names[..9], true)]);
@@ -289,8 +293,7 @@ fn one_item_too_big_is_asked_about_and_deleted(cx: &mut TestAppContext) {
         cx.debug_bounds("confirm-bin-item-0").is_none(),
         "named in the sentence already"
     );
-    // From Cancel to the button that deletes.
-    cx.simulate_keystrokes("tab enter");
+    answer(&view, cx, BinAnswer::All);
     over(&view, cx, &[]);
     assert_eq!(shell.ops(), [delete(&["big.iso"], false)]);
     let row = t!(

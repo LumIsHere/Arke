@@ -141,24 +141,19 @@ fn asking(cx: &mut VisualTestContext) -> bool {
     Screen::read(cx).with_role("AlertDialog").next().is_some()
 }
 
-/// Answers the open confirmation: its OK button, or Cancel.
+/// Answers a small purge or a restore dialog with a physical mouse event.
 fn answer(cx: &mut VisualTestContext, yes: bool) {
-    let cancel = t!("confirm.cancel");
-    let id = {
-        let screen = Screen::read(cx);
-        let dialog = screen
-            .with_role("AlertDialog")
-            .next()
-            .expect("a confirmation is open");
-        dialog
-            .descendants()
-            .into_iter()
-            .find(|n| n.role() == "Button" && (n.label() == cancel) != yes)
-            .expect("the confirmation's buttons")
-            .id()
-    };
-    cx.simulate_a11y_action(id, gpui::AccessibleAction::Click);
-    cx.run_until_parked();
+    if yes {
+        cx.executor().advance_clock(Duration::from_secs(2));
+    }
+    click_drawn(
+        cx,
+        if yes {
+            "recycle-ask-ok"
+        } else {
+            "recycle-ask-cancel"
+        },
+    );
 }
 
 /// Whether Restore all and Empty are offered: Empty asks (and is cancelled here).
@@ -1222,47 +1217,90 @@ fn home_end_and_page_keys_move_through_the_bin(cx: &mut TestAppContext) {
     assert!(bin_focused(cx));
 }
 
-/// #844: the Recycle Bin answers the keys a folder does. Shift+Delete deletes permanently after
-/// the same confirmation as Delete; in it Left and Right go from button to button, as Tab does,
-/// and Y confirms and N cancels wherever the keyboard is.
+/// Confirming a permanent delete always takes a pointer; cancelling stays available.
 #[gpui::test]
-fn the_bin_confirmation_answers_a_folders_keys(cx: &mut TestAppContext) {
+fn the_bin_requires_a_delayed_pointer_confirmation(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (_, cx) = open_recycle_page(cx, &shell, &["a.txt", "b.txt"]);
-    let (ok, cancel) = (
-        t!("recycle.purge").into_owned(),
-        t!("confirm.cancel").into_owned(),
-    );
     click_row(cx, "a.txt");
-
-    cx.simulate_keystrokes("shift-delete");
-    assert!(asking(cx), "Shift+Delete asks");
-    assert_eq!(bin_reads(cx), ("Button".to_owned(), ok.clone()));
-    cx.simulate_keystrokes("right");
-    assert_eq!(
-        bin_reads(cx),
-        ("Button".to_owned(), cancel.clone()),
-        "Right goes to Cancel"
-    );
-    cx.simulate_keystrokes("left");
-    assert_eq!(bin_reads(cx), ("Button".to_owned(), ok), "Left goes back");
-    cx.simulate_keystrokes("n");
-    cx.run_until_parked();
-    assert!(!asking(cx), "N cancels");
-    assert!(shell.purged.lock().is_empty());
-    assert!(bin_focused(cx), "back on the items: {:?}", bin_reads(cx));
-
     cx.simulate_keystrokes("shift-delete");
     assert!(asking(cx));
-    cx.simulate_keystrokes("right");
-    assert_eq!(bin_reads(cx), ("Button".to_owned(), cancel));
-    cx.simulate_keystrokes("y");
+    click_drawn(cx, "recycle-ask-ok");
+    cx.simulate_keystrokes("n");
+    cx.run_until_parked();
+    assert!(shell.purged.lock().is_empty());
+    assert!(bin_focused(cx), "N cancels without waiting");
+
+    cx.simulate_keystrokes("shift-delete");
+    cx.executor().advance_clock(Duration::from_millis(1_999));
+    click_drawn(cx, "recycle-ask-ok");
+    assert!(asking(cx));
+    assert!(shell.purged.lock().is_empty());
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter space y");
+    assert!(asking(cx), "no key can confirm even an unlocked button");
+    assert!(shell.purged.lock().is_empty(), "timers must not purge");
+    click_drawn(cx, "recycle-ask-ok");
     wait_screen(cx, "deleted", |cx| bin_rows(cx) == ["b.txt"]);
-    assert_eq!(
-        *shell.purged.lock(),
-        ["a.txt"],
-        "Y confirms, even on Cancel"
+    assert_eq!(*shell.purged.lock(), ["a.txt"]);
+}
+
+/// One physical recycled folder containing exactly 100 empty files requires three clicks.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_recycled_folder_counts_nested_files_before_purge(cx: &mut TestAppContext) {
+    let physical = PathBuf::from(r"C:\$Recycle.Bin\user\$Rfolder");
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![]);
+    fs.insert_dir(
+        physical.join("inner"),
+        (0..100).map(|i| file(&format!("{i}.txt"), 0)).collect(),
     );
+    let shell = Arc::new(FakeShell::default());
+    *shell.recycled.lock() = vec![crate::shell::RecycledItem {
+        now: physical.to_string_lossy().into_owned(),
+        name: "folder".to_owned(),
+        from: PathBuf::from(r"C:\o"),
+        deleted: Some(std::time::UNIX_EPOCH),
+        size: 0,
+        is_dir: true,
+    }];
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    read_bin(cx);
+    open_recycle(cx);
+    wait_screen(cx, "folder listed", |cx| bin_rows(cx) == ["folder"]);
+    click_row(cx, "folder");
+    cx.simulate_keystrokes("shift-delete");
+    let stage = |cx: &mut VisualTestContext, n: &str| {
+        Screen::read(cx)
+            .labels("Button")
+            .iter()
+            .any(|label| label.contains(n))
+    };
+    wait_screen(cx, "counted", |cx| stage(cx, "(1/3)"));
+    assert!(
+        Screen::read(cx)
+            .with_role("AlertDialog")
+            .any(|d| d.description().contains("100")),
+        "the actual affected file count is shown in the dialog (not just one folder)"
+    );
+    click_drawn(cx, "recycle-ask-ok");
+    assert!(stage(cx, "(2/3)"));
+    click_drawn(cx, "recycle-ask-ok");
+    assert!(stage(cx, "(3/3)"));
+    click_drawn(cx, "recycle-ask-ok");
+    assert!(asking(cx));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter space y");
+    assert!(asking(cx));
+    assert!(shell.purged.lock().is_empty());
+    click_drawn(cx, "recycle-ask-ok");
+    wait_screen(cx, "folder purged", |cx| bin_rows(cx).is_empty());
+    assert_eq!(*shell.purged.lock(), ["folder"]);
 }
 
 /// #844: the bin's item menu has access keys like a folder's: each row tells its own, and the

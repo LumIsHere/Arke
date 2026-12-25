@@ -300,14 +300,6 @@ on_off_row!(
     fast_recycle
 );
 on_off_row!(
-    confirm_recycle,
-    Icon::Trash,
-    t!("settings.confirm_recycle"),
-    Some(t!("settings.confirm_recycle_desc")),
-    "confirm-recycle",
-    confirm_recycle
-);
-on_off_row!(
     warn_extension,
     Icon::Rename,
     t!("settings.warn_extension"),

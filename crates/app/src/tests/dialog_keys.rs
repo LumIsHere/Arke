@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Additional terms under section 7 of the license: see NOTICE.
 
-//! GPUI tests for the keys of the permanent-delete dialog (`explorer/confirm.rs`): Space presses
-//! its button on the release, like a button in Windows, and the dialog owns the keyboard while it
-//! is open, even over a rename in progress.
+//! Pointer-only permanent deletion; fake files and the virtual executor clock.
 
 use super::*;
 
@@ -57,96 +55,98 @@ fn purged_a() -> [FileOp; 1] {
     }]
 }
 
-/// Space acts when it is released, not when it goes down (#564): held down, the dialog still asks;
-/// a Space that went down before the dialog was there and is released in it does nothing.
+pub(super) fn click_delete_button(cx: &mut VisualTestContext, id: &'static str) {
+    cx.run_until_parked();
+    let button = cx.debug_bounds(id).expect("confirmation button is drawn");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+pub(super) fn ready_small_delete(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    wait_until(cx, view, "delete classified", |v| v.delete_classified());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+}
+
+pub(super) fn confirm_small_delete(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    ready_small_delete(view, cx);
+    click_delete_button(cx, "confirm-ok");
+}
+
 #[gpui::test]
-fn space_confirms_the_permanent_delete_on_release(cx: &mut TestAppContext) {
+fn single_delete_waits_then_accepts_only_a_pointer(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     cx.simulate_keystrokes("down shift-delete");
-    assert!(asking(&view, cx), "Shift+Delete asks first");
-
-    // A release with no press in the dialog is not a press of its button.
-    release(cx, "space");
-    assert!(asking(&view, cx), "a release alone confirms nothing");
+    wait_until(cx, &view, "classified", |v| v.delete_classified());
+    assert_eq!(
+        view.update(cx, |v, _| v.confirm_delete_count()),
+        Some(t!("confirm.delete_count", count = "1").into_owned())
+    );
+    cx.executor().advance_clock(Duration::from_millis(1999));
+    click_delete_button(cx, "confirm-ok");
     assert!(shell.ops().is_empty());
-    assert!(!view.update(cx, |v, _| v.confirm_pressed_for_test()));
-
-    cx.simulate_keystrokes("space");
+    cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
-    assert!(asking(&view, cx), "still asking while Space is down");
-    assert!(
-        view.update(cx, |v, _| v.confirm_pressed_for_test()),
-        "the button is drawn pressed while Space is down"
-    );
-    assert!(shell.ops().is_empty(), "nothing is deleted on the press");
-    assert!(!quick_look_open(&view, cx));
-
+    cx.simulate_keystrokes("enter shift-enter y shift-y space");
     release(cx, "space");
-    wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
-    assert!(!asking(&view, cx));
-    assert_eq!(shell.ops(), purged_a());
-}
-
-/// Enter still acts on the press, like a default button.
-#[gpui::test]
-fn enter_still_confirms_on_the_press(cx: &mut TestAppContext) {
-    let (view, shell, cx) = folder(cx);
-    cx.simulate_keystrokes("down shift-delete enter");
-    wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
-    assert_eq!(shell.ops(), purged_a());
-}
-
-/// The dialog opened over a rename in progress takes Space and Enter, and Quick Look behind it
-/// hears neither (#565). Ending the rename used to give the focus back to the list.
-#[gpui::test]
-fn the_dialog_over_a_rename_owns_space(cx: &mut TestAppContext) {
-    let (view, shell, cx) = folder(cx);
-    cx.simulate_keystrokes("down");
-    ask_over_the_rename(&view, cx);
-
-    cx.simulate_keystrokes("space");
-    cx.run_until_parked();
-    assert!(
-        !quick_look_open(&view, cx),
-        "Space went to the dialog, not to Quick Look"
-    );
     assert!(asking(&view, cx));
-    release(cx, "space");
+    assert!(shell.ops().is_empty());
+    click_delete_button(cx, "confirm-ok");
     wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
     assert_eq!(shell.ops(), purged_a());
-    assert!(!quick_look_open(&view, cx));
 }
 
-/// The same for Enter, and Esc cancels, with Quick Look closed throughout.
 #[gpui::test]
-fn the_dialog_over_a_rename_owns_enter_and_escape(cx: &mut TestAppContext) {
+fn permanent_delete_over_a_rename_owns_the_keyboard(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     cx.simulate_keystrokes("down");
     ask_over_the_rename(&view, cx);
+    cx.simulate_keystrokes("enter y space");
+    release(cx, "space");
+    assert!(asking(&view, cx));
+    assert!(!quick_look_open(&view, cx));
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(!asking(&view, cx), "Esc cancels the dialog");
+    assert!(!asking(&view, cx));
     assert!(shell.ops().is_empty());
-    assert!(!quick_look_open(&view, cx));
-
-    ask_over_the_rename(&view, cx);
-    cx.simulate_keystrokes("enter");
-    wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
-    assert_eq!(shell.ops(), purged_a());
-    assert!(!quick_look_open(&view, cx));
 }
 
-/// Y confirms the permanent delete and N cancels it, like the access keys of Explorer's dialog
-/// (#603).
 #[gpui::test]
-fn y_confirms_and_n_cancels_the_permanent_delete(cx: &mut TestAppContext) {
-    let (view, shell, cx) = folder(cx);
-    cx.simulate_keystrokes("down shift-delete n");
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn hundred_empty_files_need_three_clicks_and_a_final_wait(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let root = Path::new(r"C:\bulk");
+    fs.insert_dir(root, vec![dir("folder")]);
+    fs.insert_dir(
+        root.join("folder"),
+        (0..100).map(|i| file(&format!("{i}.txt"), 0)).collect(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), root.to_str().unwrap());
+    wait_until(cx, &view, "load", loaded(root.to_str().unwrap()));
+    cx.simulate_keystrokes("down shift-delete");
+    wait_until(cx, &view, "classified", |v| v.delete_classified());
+    assert_eq!(
+        view.update(cx, |v, _| v.confirm_delete_count()),
+        Some(t!("confirm.delete_count", count = "100").into_owned())
+    );
+    click_delete_button(cx, "confirm-ok");
+    click_delete_button(cx, "confirm-ok");
+    click_delete_button(cx, "confirm-ok");
+    assert!(asking(&view, cx));
+    assert!(shell.ops().is_empty());
+    cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
-    assert!(shell.ops().is_empty(), "N deletes nothing");
-    wait_until(cx, &view, "closed", |v| v.confirm_title().is_none());
-
-    cx.simulate_keystrokes("shift-delete y");
-    wait_until(cx, &view, "purged", |v| names(v) == ["b.txt"]);
-    assert_eq!(shell.ops(), purged_a());
+    cx.simulate_keystrokes("y enter space");
+    release(cx, "space");
+    assert!(asking(&view, cx));
+    assert!(shell.ops().is_empty());
+    click_delete_button(cx, "confirm-ok");
+    wait_shell_in(cx, "one permanent delete", || shell.ops().len() == 1);
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Delete {
+            paths: vec![root.join("folder")],
+            recycle: false
+        }]
+    );
 }

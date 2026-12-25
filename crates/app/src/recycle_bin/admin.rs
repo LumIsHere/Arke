@@ -11,6 +11,7 @@
 //! `$I` records, which are the user's own. Skip leaves them, and the failure is reported as before.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -39,6 +40,8 @@ pub(super) enum Phase {
 
 /// Items a permanent delete was refused for lack of permission, waiting for the user's answer.
 pub(super) struct AdminAsk {
+    // Identify the exact retry card: a click queued on a previous operation is never approval.
+    token: Rc<()>,
     pub(super) items: Vec<RecycledItem>,
     pub(super) phase: Phase,
     /// What the failed delete reported, shown again when the card is declined.
@@ -77,6 +80,7 @@ impl AdminAsk {
         Self {
             items,
             phase: Phase::Asking,
+            token: Rc::new(()),
             failure,
         }
     }
@@ -227,6 +231,7 @@ impl RecycleBin {
         let sentence = ask.sentence();
         let status = ask.status();
         let asks = ask.phase != Phase::Approving;
+        let token = Rc::clone(&ask.token);
         let answers = asks.then(|| {
             div()
                 .ml_auto()
@@ -242,9 +247,20 @@ impl RecycleBin {
                     .variant(ButtonVariant::Primary)
                     .uac_shield()
                     .selector("recycle-admin-continue")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.continue_admin(cx);
-                    })),
+                    .on_click(cx.listener(
+                        move |this, event: &ClickEvent, _, cx| {
+                            // Resume only the already authorized, access-denied subset. UAC itself
+                            // is still handled by the OS, never by this confirmation flow.
+                            if matches!(event, ClickEvent::Mouse(_))
+                                && this
+                                    .admin
+                                    .as_ref()
+                                    .is_some_and(|a| Rc::ptr_eq(&a.token, &token))
+                            {
+                                this.continue_admin(cx);
+                            }
+                        },
+                    )),
                 )
                 .child(
                     Button::new("recycle-admin-skip", t!("elevate.skip").into_owned())

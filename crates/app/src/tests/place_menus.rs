@@ -676,8 +676,7 @@ fn a_folder_of_the_tree_is_renamed_in_its_row(cx: &mut TestAppContext) {
     );
 }
 
-/// Delete in the tree's menu recycles the folder as the list's Delete does: with the same question
-/// first when that is set, which Esc answers no, and to be undone the same way.
+/// Delete in the tree menu recycles immediately, even with the old confirmation setting.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_of_the_tree_is_deleted_as_in_the_list(cx: &mut TestAppContext) {
@@ -685,18 +684,8 @@ fn a_folder_of_the_tree_is_deleted_as_in_the_list(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, Arc::clone(&shell));
     change(cx, |st| st.confirm_recycle = true);
     let question = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.confirm_title());
-    let asks = Some(t!("confirm.recycle_title").into_owned());
-
     pick(&view, cx, OTHER, "menu.delete");
-    assert_eq!(question(cx), asks);
-    cx.simulate_keystrokes("escape");
-    refresh(cx);
     assert_eq!(question(cx), None);
-    assert!(shell.ops().is_empty(), "Esc keeps it: {:?}", shell.ops());
-
-    pick(&view, cx, OTHER, "menu.delete");
-    assert_eq!(question(cx), asks);
-    press_as(cx, "Button", &t!("confirm.recycle_ok"));
     wait_until(cx, &view, "the folder recycled", |v| {
         v.running.count() == 0 && !shell.ops().is_empty()
     });
@@ -719,11 +708,10 @@ fn a_folder_of_the_tree_is_deleted_as_in_the_list(cx: &mut TestAppContext) {
     });
 }
 
-/// On Home the question about a delete shows too, over the page, which has the keyboard again once
-/// it is answered.
+/// A reversible delete from Home leaves the keyboard on the page.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn a_delete_asked_about_on_home_is_asked_there(cx: &mut TestAppContext) {
+fn a_reversible_delete_on_home_stays_there(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = window(cx, Arc::clone(&shell));
     change(cx, |st| st.confirm_recycle = true);
@@ -732,7 +720,7 @@ fn a_delete_asked_about_on_home_is_asked_there(cx: &mut TestAppContext) {
     let home = Some(t!("home.title").into_owned());
     assert_eq!(shown_page(cx), home);
     pick(&view, cx, OTHER, "menu.delete");
-    press_as(cx, "Button", &t!("confirm.recycle_ok"));
+    assert!(view.update(cx, |v, _| v.confirm_title().is_none()));
     wait_shell_in(cx, "the folder recycled", || !shell.ops().is_empty());
     refresh(cx);
     assert_eq!(shown_page(cx), home, "Home is still there");

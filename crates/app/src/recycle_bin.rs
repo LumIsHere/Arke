@@ -61,6 +61,7 @@ use arke_core::{Entry, EntryKind};
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::explorer::delete_guard::{Advance, DeleteCount, DeleteGuard, count_delete};
 use crate::explorer::restore_undo::Restoring;
 use crate::explorer::{
     ConfirmButton, ConfirmKeys, Cues, DragPreview, DraggedFiles, Explorer, IconSize, MenuConfirm,
@@ -276,6 +277,8 @@ pub(crate) enum Job {
 
 /// Pending confirmation.
 struct Ask {
+    // The id also distinguishes successive restore dialogs; only purges use the delay.
+    guard: DeleteGuard,
     job: Job,
     items: Vec<RecycledItem>,
     /// The whole recycle bin (different wording)
@@ -1783,7 +1786,60 @@ impl RecycleBin {
             return;
         }
         self.ask_keys.keys.let_go();
-        self.ask = Some(Ask { job, items, all });
+        self.ask_keys.keys.set_pointer_only(true);
+        let now = cx.background_executor().now();
+        let mut guard = DeleteGuard::new(now);
+        let id = guard.id();
+        if job == Job::Purge {
+            // Regular files listed by the shell already count as one regardless of their size.
+            // A directory can hide hundreds of files behind just one selected row.
+            let files = items.iter().filter(|item| !item.is_dir).count();
+            if files == items.len() {
+                guard.set_count(DeleteCount::Exact(files), now);
+            } else {
+                let fs: Arc<dyn Fs> = self.outside.as_ref().map_or_else(
+                    || Arc::new(arke_core::RealFs) as Arc<dyn Fs>,
+                    |o| o.fs.clone(),
+                );
+                let folders: Vec<PathBuf> = items
+                    .iter()
+                    .filter(|item| item.is_dir)
+                    .map(|item| PathBuf::from(&item.now))
+                    .collect();
+                let (send, recv) = flume::bounded(1);
+                spawn_thread("recycle-delete-count", move || {
+                    // The top-level files are known already; the physical recycled folders
+                    // must be walked even if there are already 100 or more items.
+                    let count = match count_delete(&*fs, &folders) {
+                        DeleteCount::Exact(n) => DeleteCount::Exact(files.saturating_add(n)),
+                        DeleteCount::AtLeast(n) => DeleteCount::AtLeast(files.saturating_add(n)),
+                    };
+                    let _ = send.send(count);
+                });
+                cx.spawn(async move |this, cx| {
+                    let count = recv
+                        .recv_async()
+                        .await
+                        .unwrap_or(DeleteCount::AtLeast(files));
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(ask) = this.ask.as_mut().filter(|q| q.guard.id() == id) else {
+                            return;
+                        };
+                        ask.guard.set_count(count, cx.background_executor().now());
+                        this.refresh_delete_delay(id, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+        self.ask = Some(Ask {
+            guard,
+            job,
+            items,
+            all,
+        });
+        self.refresh_delete_delay(id, cx);
         cx.notify();
     }
 
@@ -1793,32 +1849,74 @@ impl RecycleBin {
         Some(&mut self.ask_keys.keys)
     }
 
-    /// A button of the confirmation pressed from the keyboard (Enter, Space, Y, N, Esc), as its
-    /// click does.
+    /// The keyboard can abandon a question, but it cannot approve any action.
     fn press_ask(&mut self, button: ConfirmButton, _: &mut Window, cx: &mut Context<Self>) {
-        match button {
-            ConfirmButton::Ok => {
-                if let Some(ask) = self.ask.take() {
-                    self.run(ask.job, ask.items, None, cx);
-                }
-                cx.notify();
-            }
-            ConfirmButton::Cancel => self.dismiss_ask(cx),
-            // It has only those two.
-            ConfirmButton::Between => {}
+        if matches!(button, ConfirmButton::Cancel) {
+            self.dismiss_ask(cx);
         }
     }
 
-    /// Enter: the question asked, or else the item's menu (Restore, its original location,
-    /// Delete permanently), so Enter on a deleted item does something a screen reader user can
-    /// follow (#795). File Explorer shows the item's properties; Arke has no such page for a
-    /// deleted item, and its menu holds everything that can be done with one.
-    fn confirm(&mut self, cx: &mut Context<Self>) {
-        if let Some(ask) = self.ask.take() {
-            self.run(ask.job, ask.items, None, cx);
-        } else if self.menu.is_none() {
+    /// Page-level Enter opens an item's menu; it never accepts an open dialog.
+    fn enter_item(&mut self, cx: &mut Context<Self>) {
+        if self.ask.is_none() && self.menu.is_none() {
             self.menu_from_keys(cx);
         }
+    }
+
+    /// The only affirmative path. A click on a ghost or a previously drawn step is stale.
+    fn click_ask(&mut self, token: (u64, u8), event: &ClickEvent, cx: &mut Context<Self>) {
+        if !matches!(event, ClickEvent::Mouse(_)) {
+            return;
+        }
+        let Some(ask) = self.ask.as_mut() else { return };
+        if (ask.guard.id(), ask.guard.step()) != token {
+            return;
+        }
+        if ask.job == Job::Purge {
+            match ask.guard.advance(cx.background_executor().now()) {
+                Advance::Locked => return,
+                Advance::Next => {
+                    self.refresh_delete_delay(token.0, cx);
+                    cx.notify();
+                    return;
+                }
+                Advance::Confirmed => {}
+            }
+        }
+        if let Some(ask) = self.ask.take() {
+            self.run(ask.job, ask.items, None, cx);
+        }
+        cx.notify();
+    }
+
+    /// Redraw a live countdown; reaching zero merely enables the next real click.
+    fn refresh_delete_delay(&self, id: u64, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if !self.ask.as_ref().is_some_and(|ask| {
+            ask.job == Job::Purge && ask.guard.id() == id && ask.guard.remaining_seconds(now) > 0
+        }) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut tick_at = now;
+            loop {
+                tick_at += Duration::from_secs(1);
+                let wait = tick_at.saturating_duration_since(cx.background_executor().now());
+                cx.background_executor().timer(wait).await;
+                let repeat = this.update(cx, |this, cx| {
+                    let Some(ask) = this.ask.as_ref().filter(|q| q.guard.id() == id) else {
+                        return false;
+                    };
+                    let repeat = ask.guard.remaining_seconds(cx.background_executor().now()) > 0;
+                    cx.notify();
+                    repeat
+                });
+                if !repeat.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn open_origin(&mut self, cx: &mut Context<Self>) {
@@ -2217,7 +2315,7 @@ impl RecycleBin {
             .on_action(cx.listener(|this, _: &RecycleRight, _, cx| {
                 this.move_cursor(Step::Right, cx);
             }))
-            .on_action(cx.listener(|this, _: &RecycleConfirm, _, cx| this.confirm(cx)))
+            .on_action(cx.listener(|this, _: &RecycleConfirm, _, cx| this.enter_item(cx)))
             .on_action(cx.listener(|this, _: &RecycleMenu, _, cx| this.menu_from_keys(cx)))
             .on_action(cx.listener(|this, _: &ViewDetails, _, cx| {
                 this.show_view(ViewMode::Details, None, cx);
@@ -3116,7 +3214,7 @@ impl RecycleBin {
             .into_any_element()
     }
 
-    /// Confirmation dialog over the page: Enter confirms, Esc or clicking outside cancels (and it
+    /// Confirmation dialog over the page: the mouse confirms, Esc or clicking outside cancels (and it
     /// fades out).
     fn render_ask(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::components::{Button, Dialog, DialogButtons};
@@ -3125,8 +3223,20 @@ impl RecycleBin {
             (None, Some(ghost)) => (&ghost.value, Some(ghost.id("recycle-ask-leave"))),
             (None, None) => return None,
         };
-        let (title, body, ok) = ask.text();
+        let (title, mut body, ok) = ask.text();
         let danger = ask.job == Job::Purge;
+        if danger {
+            body.push('\n');
+            body.push_str(&crate::explorer::delete_count_text(&ask.guard));
+        }
+        let now = cx.background_executor().now();
+        let ok = if danger {
+            ask.guard.label(&ok, now)
+        } else {
+            ok
+        };
+        let blocked = leaving.is_some() || (danger && ask.guard.locked(now));
+        let token = (ask.guard.id(), ask.guard.step());
         let keys = &self.ask_keys.keys;
         // Space held on a button: it shows pressed, as under the mouse.
         let pressed = if danger {
@@ -3141,8 +3251,7 @@ impl RecycleBin {
             .leaving(leaving);
         Some(
             deferred(
-                // The folder's confirmation keys (#844): Left and Right go from button to button,
-                // Y confirms and N cancels, Enter and Space press the button the keyboard is on.
+                // Keyboard navigation/cancellation only; acceptance requires a mouse click.
                 confirm_keys(dialog, Self::open_ask_keys, Self::press_ask, cx)
                     .on_dismiss(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                         this.dismiss_ask(cx);
@@ -3158,11 +3267,12 @@ impl RecycleBin {
                                     this.dismiss_ask(cx);
                                 })),
                             Button::new("recycle-ask-ok", ok)
+                                .disabled(blocked)
                                 .track_focus(&keys.ok)
                                 .when(keys.pressed(ConfirmButton::Ok), |b| b.bg(pressed))
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.confirm(cx)),
-                                ),
+                                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                    this.click_ask(token, event, cx);
+                                })),
                         )
                         .danger(danger),
                     ),

@@ -639,7 +639,7 @@ fn the_keys_change_a_zip(cx: &mut TestAppContext) {
             "there is no Recycle Bin in a zip"
         );
     });
-    cx.simulate_keystrokes("enter");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     shows(cx, &["docs", "page.pdf"]);
     assert_eq!(view.update(cx, |v, _| v.error.clone()), None);
     assert!(world.shell.ops().is_empty());

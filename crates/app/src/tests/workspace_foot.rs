@@ -352,11 +352,6 @@ fn what_is_let_go_goes_into_the_icon(cx: &mut TestAppContext) {
 
     change(cx, |st| st.confirm_recycle = true);
     let_go_on(cx, "open-recycle", r"C:\x\f0.txt");
-    assert_eq!(landed(cx), None, "asked about first");
-    cx.simulate_keystrokes("escape");
-    refresh(cx);
-    change(cx, |st| st.confirm_recycle = false);
-    let_go_on(cx, "open-recycle", r"C:\x\f0.txt");
     assert_eq!(landed(cx).as_deref(), Some("foot-recycle"));
 }
 

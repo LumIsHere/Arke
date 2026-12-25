@@ -417,7 +417,8 @@ fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shell.ops().len(), 1);
     view.update(cx, |v, _| assert_eq!(names(v), ["a.txt", "c.txt"]));
-    cx.simulate_keystrokes("shift-delete enter");
+    cx.simulate_keystrokes("shift-delete");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     wait_until(cx, &view, "permanent delete", |v| names(v) == ["a.txt"]);
     assert!(matches!(
         shell.ops()[1],
@@ -672,7 +673,7 @@ fn deleting_where_there_is_no_recycle_bin_asks_first(cx: &mut TestAppContext) {
         );
         assert!(!body.contains(&*tn!("confirm.no_bin_others", 1)), "{body}");
     });
-    cx.simulate_keystrokes("enter");
+    super::dialog_keys::confirm_small_delete(&view, cx);
     wait_until(cx, &view, "both deleted", |v| {
         v.running.count() == 0 && names(v).is_empty()
     });
@@ -865,7 +866,7 @@ fn ctrl_d_recycles_like_delete(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn asks_before_recycling_and_before_changing_extensions(cx: &mut TestAppContext) {
+fn legacy_recycle_confirmation_is_ignored_but_extension_changes_still_ask(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let dir_path = Path::new(r"C:\k");
     fs.insert_dir(dir_path, vec![file("a.txt", 1), file("report.docx", 1)]);
@@ -875,22 +876,14 @@ fn asks_before_recycling_and_before_changing_extensions(cx: &mut TestAppContext)
     wait_until(cx, &view, "load", loaded(r"C:\k"));
     wait_watcher(&fs, dir_path);
 
-    // Default: recycling doesn't ask.
+    // An old config cannot re-enable confirmation for a reversible delete.
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx)
             .update(cx, |s, cx| s.update(|st| st.confirm_recycle = true, cx));
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("down delete");
-    view.update(cx, |v, _| {
-        assert_eq!(
-            v.confirm_title().as_deref(),
-            Some(&*t!("confirm.recycle_title"))
-        );
-    });
-    assert!(shell.ops().is_empty(), "nothing deleted before confirming");
-    cx.simulate_keystrokes("enter");
-    wait_until(cx, &view, "deleted after confirming", |v| {
+    wait_until(cx, &view, "recycled without asking", |v| {
         names(v) == ["report.docx"]
     });
     assert!(view.update(cx, |v, _| v.confirm_title().is_none()));

@@ -1269,14 +1269,6 @@ pub(super) static ROWS: &[Row] = &[
     .when(|_| cfg!(windows))
     .holds(on_off!(fast_recycle)),
     Row::new(
-        (P::FileOps, G::Delete, 20),
-        "confirm-recycle",
-        "settings.confirm_recycle",
-        files::confirm_recycle,
-    )
-    .words(&["delete"])
-    .holds(on_off!(confirm_recycle)),
-    Row::new(
         (P::FileOps, G::Delete, 30),
         "warn-extension",
         "settings.warn_extension",

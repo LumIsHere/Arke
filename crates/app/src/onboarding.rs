@@ -98,7 +98,6 @@ const EXPLORER: &[Item] = &[
     Item::NavScope(NavScope::WithinTab),
     Item::SidebarFollow(false),
     Item::Checkboxes(false),
-    Item::ConfirmRecycle(false),
 ];
 
 /// Total Commander and Double Commander: the name without its extension, which has a column
@@ -117,7 +116,6 @@ const COMMANDER: &[Item] = &[
     Item::DecimalSizes(false),
     Item::Tabs(TabLayout::Horizontal),
     Item::NewTab(NewTabAction::CurrentFolder),
-    Item::ConfirmRecycle(true),
     Item::DragDefault(DragDefault::Copy),
 ];
 
@@ -148,7 +146,6 @@ const FINDER: &[Item] = &[
     Item::Tabs(TabLayout::Horizontal),
     Item::NewTab(NewTabAction::Home),
     Item::Start(StartLocation::HomePage),
-    Item::ConfirmRecycle(false),
 ];
 
 /// One setting a preset sets, with its value.
@@ -174,7 +171,6 @@ pub(crate) enum Item {
     NavScope(NavScope),
     SidebarFollow(bool),
     Checkboxes(bool),
-    ConfirmRecycle(bool),
     DragDefault(DragDefault),
 }
 
@@ -204,7 +200,6 @@ impl Item {
             Self::NavScope(v) => s.nav_scope = v,
             Self::SidebarFollow(v) => s.sidebar_follow = v,
             Self::Checkboxes(v) => s.show_checkboxes = v,
-            Self::ConfirmRecycle(v) => s.confirm_recycle = v,
             Self::DragDefault(v) => s.drag_default = v,
         }
     }
@@ -231,7 +226,6 @@ impl Item {
             Self::NavScope(v) => s.nav_scope == v,
             Self::SidebarFollow(v) => s.sidebar_follow == v,
             Self::Checkboxes(v) => s.show_checkboxes == v,
-            Self::ConfirmRecycle(v) => s.confirm_recycle == v,
             Self::DragDefault(v) => s.drag_default == v,
         }
     }
@@ -371,7 +365,6 @@ mod tests {
             Item::NavScope(_) => &["nav_scope"],
             Item::SidebarFollow(_) => &["sidebar_follow"],
             Item::Checkboxes(_) => &["show_checkboxes"],
-            Item::ConfirmRecycle(_) => &["confirm_recycle"],
             Item::DragDefault(_) => &["drag_default"],
         }
     }
@@ -444,7 +437,7 @@ mod tests {
         assert_eq!(explorer.nav_scope, NavScope::WithinTab);
         let commander = applied(Source::Commander);
         assert!(commander.show_extension && commander.show_attributes && !commander.show_type);
-        assert!(commander.confirm_recycle);
+        assert!(!commander.confirm_recycle);
         assert_eq!(commander.folders, FolderOrder::AlwaysFirst);
         assert_eq!(commander.new_tab, NewTabAction::CurrentFolder);
         assert_eq!(

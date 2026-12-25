@@ -4,8 +4,7 @@
 
 //! GPUI tests for moving between the confirmation dialog's buttons with the keyboard
 //! (`explorer/confirm.rs`, #564). Like File Explorer's, the dialog opens on its confirm button;
-//! Left, Right, Tab and Shift+Tab move between the buttons, and Space and Enter press the one the
-//! keyboard is on. Right then Space used to delete permanently.
+//! Focus can move between buttons and a keyboard can still cancel, but cannot approve deletion.
 
 use super::dialog_keys::release;
 use super::*;
@@ -26,7 +25,7 @@ fn folder(cx: &mut TestAppContext) -> (Entity<Explorer>, Arc<FakeShell>, &mut Vi
 /// Shift+Delete on `a.txt`: the dialog asks.
 fn ask_purge(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("down shift-delete");
-    cx.run_until_parked();
+    super::dialog_keys::ready_small_delete(view, cx);
     assert!(
         view.update(cx, |v, _| v.confirm_title().is_some()),
         "asking"
@@ -51,15 +50,9 @@ fn space(cx: &mut VisualTestContext) {
     release(cx, "space");
 }
 
-fn purged_a(view: &Entity<Explorer>, shell: &FakeShell, cx: &mut VisualTestContext) {
-    wait_until(cx, view, "purged", |v| names(v) == ["b.txt"]);
-    assert_eq!(
-        shell.ops(),
-        [FileOp::Delete {
-            paths: vec![PathBuf::from(r"C:\d\a.txt")],
-            recycle: false,
-        }]
-    );
+fn still_asking(view: &Entity<Explorer>, shell: &FakeShell, cx: &mut VisualTestContext) {
+    assert!(view.update(cx, |v, _| v.confirm_title().is_some()));
+    assert!(shell.ops().is_empty());
 }
 
 fn cancelled(view: &Entity<Explorer>, shell: &FakeShell, cx: &mut VisualTestContext) {
@@ -71,22 +64,22 @@ fn cancelled(view: &Entity<Explorer>, shell: &FakeShell, cx: &mut VisualTestCont
 
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn it_opens_on_the_confirm_button_and_space_confirms(cx: &mut TestAppContext) {
+fn space_does_not_confirm_a_permanent_delete(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     ask_purge(&view, cx);
     assert_eq!(on(&view, cx), Some("confirm-ok"));
     space(cx);
-    purged_a(&view, &shell, cx);
+    still_asking(&view, &shell, cx);
 }
 
 /// Shift of Shift+Delete still held when Enter comes (#1609).
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn enter_confirms_while_shift_is_held(cx: &mut TestAppContext) {
+fn shift_enter_cannot_confirm(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     ask_purge(&view, cx);
     cx.simulate_keystrokes("shift-enter");
-    purged_a(&view, &shell, cx);
+    still_asking(&view, &shell, cx);
 }
 
 /// ... but not with Ctrl or Alt, which make another command of it.
@@ -146,7 +139,7 @@ fn left_after_right_goes_back_to_confirm(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(on(&view, cx), Some("confirm-ok"));
     space(cx);
-    purged_a(&view, &shell, cx);
+    still_asking(&view, &shell, cx);
 }
 
 /// Y and N answer wherever the keyboard is: N on the confirm button cancels.
@@ -161,7 +154,7 @@ fn n_cancels_on_the_confirm_button(cx: &mut TestAppContext) {
 /// Both answer with Shift still held down from the Shift+Delete that asked (#2469).
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn y_and_n_answer_with_shift_still_down(cx: &mut TestAppContext) {
+fn shift_n_cancels_but_shift_y_does_not_confirm(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     ask_purge(&view, cx);
     cx.simulate_keystrokes("shift-n");
@@ -169,7 +162,7 @@ fn y_and_n_answer_with_shift_still_down(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-delete");
     cx.run_until_parked();
     cx.simulate_keystrokes("shift-y");
-    purged_a(&view, &shell, cx);
+    still_asking(&view, &shell, cx);
 }
 
 /// A key that goes down while the mouse button is held (a remapping tool that keeps sending one)
@@ -222,17 +215,17 @@ fn a_key_pressed_during_a_drag_off_a_button_does_not_click_it(cx: &mut TestAppCo
     assert_eq!(on(&view, cx), Some("confirm-ok"));
 }
 
-/// ... and Y on Cancel confirms.
+/// Y is never an affirmative answer to an irreversible operation.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn y_confirms_on_the_cancel_button(cx: &mut TestAppContext) {
+fn y_cannot_confirm_on_the_cancel_button(cx: &mut TestAppContext) {
     let (view, shell, cx) = folder(cx);
     ask_purge(&view, cx);
     cx.simulate_keystrokes("right");
     cx.run_until_parked();
     assert_eq!(on(&view, cx), Some("confirm-cancel"));
     cx.simulate_keystrokes("y");
-    purged_a(&view, &shell, cx);
+    still_asking(&view, &shell, cx);
 }
 
 /// A Space let go after the keyboard moved to the other button presses neither.
@@ -242,7 +235,7 @@ fn space_released_after_moving_presses_nothing(cx: &mut TestAppContext) {
     ask_purge(&view, cx);
     cx.simulate_keystrokes("space");
     cx.run_until_parked();
-    assert!(view.update(cx, |v, _| v.confirm_pressed_for_test()));
+    assert!(!view.update(cx, |v, _| v.confirm_pressed_for_test()));
     cx.simulate_keystrokes("right");
     cx.run_until_parked();
     assert!(
