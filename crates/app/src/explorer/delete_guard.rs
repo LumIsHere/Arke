@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Local modification, 2026-12-25: guard irreversible deletion in this build.
 //! Only a new deliberate confirmation can return Confirmed; a timer or completed
-//! file count can only unlock a button. Proven empty directory shells have a
-//! separate directory-only plan, which never goes through the ordinary delete.
+//! file count can only unlock a button. Proven empty directory shells may use
+//! a single immediate confirmation and a separate directory-only plan, which
+//! never goes through the ordinary delete.
 
 use arke_core::{Entry, EntryKind, Fs, fs::DirIter};
 use std::collections::HashSet;
@@ -31,7 +32,7 @@ pub(crate) struct DeletePolicy {
     final_delay: Duration,
     threshold: usize,
     confirmations: u8,
-    pub(crate) skip_empty_dirs: bool,
+    pub(crate) immediate_empty_dirs: bool,
 }
 
 impl Default for DeletePolicy {
@@ -41,7 +42,7 @@ impl Default for DeletePolicy {
             final_delay: FINAL_WAIT,
             threshold: BULK_FILES,
             confirmations: 3,
-            skip_empty_dirs: true,
+            immediate_empty_dirs: true,
         }
     }
 }
@@ -53,7 +54,7 @@ impl DeletePolicy {
             final_delay: Duration::from_secs(u64::from(s.safe_delete_final_delay_secs())),
             threshold: s.safe_delete_large_threshold() as usize,
             confirmations: s.safe_delete_large_confirmations() as u8,
-            skip_empty_dirs: s.safe_delete_skip_empty_dirs(),
+            immediate_empty_dirs: s.safe_delete_skip_empty_dirs(),
         }
     }
 }
@@ -159,6 +160,20 @@ impl DeleteGuard {
             self.total = Some(if large { self.policy.confirmations } else { 1 });
             self.unlock = if large { now } else { now + self.policy.delay };
         }
+    }
+
+    /// Unlock one confirmation immediately, but only after the caller has an
+    /// independently verified empty-directory plan. This is not an advance:
+    /// cancelling remains possible, and only a deliberate pointer click
+    /// can consume the question.
+    pub(crate) fn set_verified_empty(&mut self, now: Instant) -> bool {
+        if !self.is_counting() || !self.policy.immediate_empty_dirs {
+            return false;
+        }
+        self.count = Some(DeleteCount::Exact(0));
+        self.total = Some(1);
+        self.unlock = now;
+        true
     }
 
     pub(crate) fn locked(&self, now: Instant) -> bool {
@@ -367,6 +382,27 @@ mod tests {
     }
 
     #[test]
+    fn verified_empty_unlocks_immediately_but_still_requires_confirmation() {
+        let now = Instant::now();
+        let mut guard = DeleteGuard::new(now);
+        assert_eq!(guard.advance(now), Advance::Locked);
+        assert!(guard.set_verified_empty(now));
+        assert_eq!(guard.count(), Some(DeleteCount::Exact(0)));
+        assert_eq!(guard.remaining_seconds(now), 0);
+        assert!(!guard.locked(now));
+        assert_eq!(guard.label("Delete", now), "Delete");
+        assert_eq!(guard.advance(now), Advance::Confirmed);
+        assert_eq!(guard.advance(now), Advance::Locked);
+
+        let mut disabled = DeleteGuard::with_policy(now, DeletePolicy {
+            immediate_empty_dirs: false, ..DeletePolicy::default()
+        });
+        assert!(!disabled.set_verified_empty(now));
+        disabled.set_count(DeleteCount::Exact(0), now);
+        assert_eq!(disabled.advance(now), Advance::Locked);
+    }
+
+    #[test]
     fn custom_policy_changes_threshold_clicks_and_waits_but_unknown_stays_large() {
         let now = Instant::now();
         let policy = DeletePolicy {
@@ -374,7 +410,7 @@ mod tests {
             final_delay: Duration::from_secs(4),
             threshold: 5,
             confirmations: 2,
-            skip_empty_dirs: false,
+            immediate_empty_dirs: false,
         };
         let mut small = DeleteGuard::with_policy(now, policy);
         small.set_count(DeleteCount::Exact(4), now);

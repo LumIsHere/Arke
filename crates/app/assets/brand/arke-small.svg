@@ -1,9 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-  <!-- Pixel-aligned small variant of original Amber Explorer artwork. -->
-  <path fill="#BF801B" d="M6 24Q6 18 12 18H30Q34 18 37 22L43 30H84Q90 30 90 36V75Q90 81 84 81H12Q6 81 6 75Z"/>
-  <path fill="#E4A527" d="M9 24Q9 21 12 21H30L41 33H84Q87 33 87 36V72H9Z"/>
-  <path fill="#FFF0BE" d="M15 36H81V48H15Z"/>
-  <path fill="#D8991D" d="M6 42Q6 36 12 36H84Q90 36 90 42L87 75Q87 81 81 81H15Q9 81 9 75Z"/>
-  <path fill="#F8BF43" d="M9 42Q9 39 12 39H84Q87 39 87 42L84 75Q84 78 81 78H15Q12 78 12 75Z"/>
-  <path fill="#FFE39A" d="M12 39H84V42H12Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <path id="body" d="M1.5 12.5 Q1.5 11 3 11 H26 Q27.5 11 27.5 12.5 V27.5 Q27.5 29 26 29 H3 Q1.5 29 1.5 27.5 Z"/>
+    <!-- The wing's tips 10% lower, as in the large logo, so the drawing can sit higher (#1012) -->
+    <path id="wing" transform="translate(0 29) scale(1 0.9) translate(0 -29)" d="M11.5 29 C14 21 19.5 12.5 30.5 3 C30.6 7.6 29.6 10.4 26.6 12.6 L31 12.6 C30.4 16.4 29.2 18.4 27.5 19.4 V27.5 Q27.5 29 26 29 Z"/>
+    <clipPath id="bodyClip"><use href="#body"/></clipPath>
+  </defs>
+  <!-- Placed so the visual mass sits where File Explorer's folder icon's does, about 0.6 px below
+       the center at 24 px: drawn lower, it read as a step lower than the taskbar's other icons
+       (#1012). -->
+  <g transform="translate(1.2 -2) translate(16 16) scale(0.95) translate(-16 -16)">
+  <g transform="matrix(1.0508 0 0 1.1692 -1.0763 -2.7077)">
+  <!-- folder back + tab -->
+  <path d="M1.5 8.5 Q1.5 7 3 7 H10.5 Q11.3 7 11.8 7.7 L13.2 9.6 H26 Q27.5 9.6 27.5 11 V15 H1.5 Z" fill="#B07B1E"/>
+  <!-- folder front, with a light top edge so it separates from the tab -->
+  <use href="#body" fill="#FEBA41"/>
+  <g clip-path="url(#bodyClip)">
+    <rect x="0" y="11" width="32" height="1" fill="#FFD663"/>
+    <!-- wing shadow on the folder -->
+    <use href="#wing" fill="#785210" fill-opacity="0.6" transform="translate(-1.3 0.6)"/>
+  </g>
+  <!-- wing: a step deeper than the large logo's tip, so it doesn't fade into a light taskbar -->
+  <use href="#wing" fill="#FFE469"/>
+</g>
+</g>
 </svg>

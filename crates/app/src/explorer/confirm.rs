@@ -18,8 +18,9 @@
 //! meant to be undoable: it opens on Cancel, and Y does nothing. Where some items do fit, a third
 //! button between the two deletes only those.
 //! Delete confirmations are the exception to keyboard activation: only a pointer can confirm.
-//! Permanent delete asks here unless a strictly empty directory-only plan was verified.
-//! No unconfirmed operation may enter the ordinary permanent-delete engine.
+//! Permanent delete always asks here. A strictly verified empty directory-only
+//! plan may enable its single confirmation immediately, but never executes
+//! before a deliberate pointer click.
 //!
 //! The keys are [`ConfirmKeys`], given to the dialog by [`confirm_keys`]: the Recycle Bin's
 //! confirmation uses the same, so both answer the keyboard alike (#844).
@@ -363,6 +364,9 @@ pub(crate) struct Confirm {
     /// Its focus handles and the button Space is held on.
     keys: ConfirmKeys,
     guard: Option<DeleteGuard>,
+    /// A verified empty-directory plan is executed only by this confirmation,
+    /// never by the ordinary recursive permanent-delete engine.
+    empty_dirs: Option<EmptyDirPlan>,
 }
 
 /// The confirmation dialog's own state: the one open and a cancelled one fading out. Only this
@@ -423,7 +427,7 @@ impl Explorer {
         // A recycle unexpectedly redirected to permanent deletion still asks,
         // as does the Recycle Bin itself. Only an explicit normal delete may
         // try the strictly directory-only shortcut.
-        let skip_empty = policy.skip_empty_dirs && matches!(
+        let immediate_empty = policy.immediate_empty_dirs && matches!(
             &action, ConfirmAction::Op(FileOp::Delete { recycle: false, .. }, _)
         );
         let guard = paths.map(|paths| {
@@ -435,35 +439,36 @@ impl Explorer {
             // single-threaded test executor. Dropping the sender fails closed to a bulk ask.
             let (report, count) = flume::bounded(1);
             super::spawn_thread("classify-delete", move || {
-                let counted = count_delete(fs.as_ref(), &paths);
-                let plan = if skip_empty && counted == DeleteCount::Exact(0) {
-                    EmptyDirPlan::classify(&paths)
+                let mut counted = count_delete(fs.as_ref(), &paths);
+                let plan = if immediate_empty && counted == DeleteCount::Exact(0) {
+                    let plan = EmptyDirPlan::classify(&paths);
+                    if plan.is_none() {
+                        // A zero count alone cannot prove that an inaccessible,
+                        // changed or otherwise unverified directory is empty.
+                        counted = DeleteCount::AtLeast(0);
+                    }
+                    plan
                 } else { None };
                 let _ = report.send((counted, plan));
             });
-            cx.spawn_in(window, async move |this, cx| {
+            cx.spawn(async move |this, cx| {
                 let (counted, plan) = count.recv_async().await.unwrap_or((DeleteCount::AtLeast(0), None));
-                let _ = this.update_in(cx, |this, window, cx| {
-                    if !this.confirm_dialog.open.as_ref().and_then(|c| c.guard.as_ref())
-                        .is_some_and(|guard| guard.id() == id) {
+                let _ = this.update(cx, |this, cx| {
+                    let Some(confirm) = this.confirm_dialog.open.as_mut() else { return; };
+                    let Some(guard) = confirm.guard.as_mut() else { return; };
+                    if guard.id() != id || !guard.is_counting() { return; }
+                    let now = cx.background_executor().now();
+                    if let Some(plan) = plan
+                        && matches!(&confirm.action, ConfirmAction::Op(FileOp::Delete { recycle: false, .. }, _))
+                        && guard.set_verified_empty(now)
+                    {
+                        // A background result may carry a plan and unlock the
+                        // button, not confirm it. Cancel can still discard it.
+                        confirm.empty_dirs = Some(plan);
+                        cx.notify();
                         return;
                     }
-                    if let Some(plan) = plan {
-                        // Classification cannot approve the normal recursive
-                        // delete. Consume only the exact matching dialog and
-                        // dispatch the verified, nonrecursive directory plan.
-                        if let Some(confirm) = this.confirm_dialog.open.take_if(|c| matches!(
-                            &c.action, ConfirmAction::Op(FileOp::Delete { recycle: false, .. }, _)
-                        )) && let ConfirmAction::Op(FileOp::Delete { paths, .. }, follow) = confirm.action {
-                            window.focus(&this.list_focus, cx);
-                            this.run_empty_dirs(plan, paths, follow, cx);
-                            return;
-                        }
-                    }
-                    let Some(guard) = this.confirm_dialog.open.as_mut().and_then(|c| c.guard.as_mut()) else {
-                        return;
-                    };
-                    guard.set_count(counted, cx.background_executor().now());
+                    guard.set_count(counted, now);
                     let step = guard.step();
                     if guard.locked(cx.background_executor().now()) {
                         Self::redraw_delete_countdown(id, step, cx);
@@ -486,6 +491,7 @@ impl Explorer {
             action,
             keys,
             guard,
+            empty_dirs: None,
         });
         cx.notify();
     }
@@ -903,7 +909,15 @@ impl Explorer {
         };
         window.focus(&self.list_focus, cx);
         match confirm.action {
-            ConfirmAction::Op(op, follow) => self.run_op(op, follow, cx),
+            ConfirmAction::Op(op, follow) => match (confirm.empty_dirs, op) {
+                (Some(plan), FileOp::Delete { paths, recycle: false }) => {
+                    self.run_empty_dirs(plan, paths, follow, cx);
+                }
+                (None, op) => self.run_op(op, follow, cx),
+                // Fail closed if a directory-only plan could ever be attached
+                // to an unexpected action. Do not dispatch an ordinary delete.
+                (Some(_), _) => {}
+            },
             ConfirmAction::NoBin {
                 recycle,
                 purge,

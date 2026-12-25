@@ -1354,7 +1354,7 @@ pub(crate) struct Settings {
     pub(crate) safe_delete_large_confirmations: u32,
     /// Safe Delete: seconds to wait before the final click of a large deletion.
     pub(crate) safe_delete_final_delay_secs: u32,
-    /// Skip confirmation only for a selection proved recursively empty (directories only).
+    /// Confirm immediately for a selection proved recursively empty (directories only).
     pub(crate) safe_delete_skip_empty_dirs: bool,
     /// Ask when a rename changes the extension.
     pub(crate) warn_extension_change: bool,
