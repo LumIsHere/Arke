@@ -136,6 +136,7 @@ pub(super) enum GroupId {
     Sidebar,
     Copy,
     Delete,
+    SafeDelete,
     SearchTop,
     Index,
     Scope,
@@ -280,6 +281,12 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::FileOps,
         Some("settings.group_delete"),
     ),
+    GroupDef::boxed(
+        GroupId::SafeDelete,
+        PageId::FileOps,
+        Some("settings.safe_delete_group"),
+    )
+    .note("settings.safe_delete_note"),
     GroupDef::boxed(GroupId::SearchTop, PageId::Search, None),
     GroupDef::boxed(
         GroupId::Index,
@@ -1276,6 +1283,54 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["rename"])
     .holds(on_off!(warn_extension_change)),
+    Row::new(
+        (P::FileOps, G::SafeDelete, 10),
+        "safe-delete-delay",
+        "settings.safe_delete_delay",
+        files::safe_delete_delay,
+    )
+    .words(&["shift+delete", "permanent", "confirm", "delay", "seconds"])
+    .holds(plain!(safe_delete_delay_secs, |s| Cow::Owned(
+        s.safe_delete_delay_secs().to_string()
+    ))),
+    Row::new(
+        (P::FileOps, G::SafeDelete, 20),
+        "safe-delete-threshold",
+        "settings.safe_delete_threshold",
+        files::safe_delete_threshold,
+    )
+    .words(&["permanent", "files", "threshold", "bulk"])
+    .holds(plain!(safe_delete_large_threshold, |s| Cow::Owned(
+        s.safe_delete_large_threshold().to_string()
+    ))),
+    Row::new(
+        (P::FileOps, G::SafeDelete, 30),
+        "safe-delete-confirmations",
+        "settings.safe_delete_confirmations",
+        files::safe_delete_confirmations,
+    )
+    .words(&["permanent", "confirm", "clicks"])
+    .holds(plain!(safe_delete_large_confirmations, |s| Cow::Owned(
+        s.safe_delete_large_confirmations().to_string()
+    ))),
+    Row::new(
+        (P::FileOps, G::SafeDelete, 40),
+        "safe-delete-final-delay",
+        "settings.safe_delete_final_delay",
+        files::safe_delete_final_delay,
+    )
+    .words(&["permanent", "confirm", "final", "delay", "seconds"])
+    .holds(plain!(safe_delete_final_delay_secs, |s| Cow::Owned(
+        s.safe_delete_final_delay_secs().to_string()
+    ))),
+    Row::new(
+        (P::FileOps, G::SafeDelete, 50),
+        "safe-delete-skip-empty",
+        "settings.safe_delete_skip_empty",
+        files::safe_delete_skip_empty,
+    )
+    .words(&["permanent", "empty", "folder"])
+    .holds(on_off!(safe_delete_skip_empty_dirs)),
     // Search.
     Row::new(
         (P::Search, G::SearchTop, 10),

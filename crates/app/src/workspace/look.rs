@@ -19,6 +19,9 @@ pub(crate) fn chosen_accent(accent: crate::settings::Accent) -> Option<u32> {
         // Fall back to the default if the system color cannot be read.
         crate::settings::Accent::Windows => crate::platform::sys::system_accent(),
         crate::settings::Accent::Color(color) => Some(color),
+        crate::settings::Accent::Gradient(first, last) => {
+            Some(crate::settings::Accent::midpoint(first, last))
+        }
     }
 }
 
@@ -62,7 +65,7 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
     }
     theme::set_dark_style(dark_style(look.dark_shade));
     theme::set_sidebar_collapsed(look.sidebar_collapsed);
-    theme::set_accent(accent);
+    theme::set_accent_with_gradient(accent, look.accent.gradient());
     theme::set_tint(match look.tint {
         crate::settings::Tint::None
         | crate::settings::Tint::Paper

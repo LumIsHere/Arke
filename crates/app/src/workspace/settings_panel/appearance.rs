@@ -348,7 +348,10 @@ fn slider_w() -> gpui::Pixels {
 
 /// Accent color for the hex input; defaults to Arke orange.
 pub(super) fn accent_color(accent: Accent) -> u32 {
-    chosen_accent(accent).unwrap_or(theme::ARKE_ACCENT)
+    accent.gradient().map_or_else(
+        || chosen_accent(accent).unwrap_or(theme::ARKE_ACCENT),
+        |(first, _)| first,
+    )
 }
 
 /// The theme in words, for "Reset to default".
@@ -366,6 +369,12 @@ pub(super) fn accent_label(accent: Accent) -> String {
         Accent::Arke => t!("accent.arke").into_owned(),
         Accent::Windows => t!("settings.accent_windows").into_owned(),
         Accent::Color(color) => color_label(color),
+        Accent::Gradient(first, last) => format!(
+            "{}: {} → {}",
+            t!("accent.gradient"),
+            Accent::hex(first),
+            Accent::hex(last)
+        ),
     }
 }
 
@@ -394,6 +403,40 @@ pub(super) fn tint_label(tint: Tint) -> String {
 fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let (page, window) = (p.panel, p.window);
     let current = p.s.accent;
+    let mode = accent_mode(current);
+    if let Some((first, last)) = current.gradient() {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(theme::s_12())
+            .child(mode)
+            .child(
+                div()
+                    .id("accent-gradient-preview")
+                    .debug_selector(|| "accent-gradient-preview".to_owned())
+                    .h(theme::h_ctl_sm())
+                    .w_full()
+                    .rounded(theme::r_8())
+                    .border_1()
+                    .border_color(theme::line())
+                    .bg(theme::signal_fill()),
+            )
+            .child(gradient_editor(
+                &page.accent_input,
+                first,
+                false,
+                window,
+                cx,
+            ))
+            .child(gradient_editor(
+                &page.accent_end_input,
+                last,
+                true,
+                window,
+                cx,
+            ))
+            .into_any_element();
+    }
     let focus = &page.radios[1];
     let held = held(focus, window);
     let mut options: Vec<(String, Accent, gpui::Background)> = vec![(
@@ -449,6 +492,7 @@ fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(theme::s_12())
+        .child(mode)
         .child(
             div()
                 .flex()
@@ -461,6 +505,109 @@ fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
         .when(open, |d| {
             d.child(custom_editor(&page.accent_input, window, cx))
         })
+        .into_any_element()
+}
+
+/// Switch mode without discarding the first chosen color.
+fn accent_mode(current: Accent) -> AnyElement {
+    use crate::components::{Button, ButtonVariant};
+    let has_gradient = current.gradient().is_some();
+    let choice = |id, label: Cow<'static, str>, gradient| {
+        Button::new(id, label.into_owned())
+            .key_stop()
+            .variant(if gradient == has_gradient {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Standard
+            })
+            .on_click(move |_, _, cx| {
+                set(cx, |s| {
+                    let first = accent_color(s.accent);
+                    if gradient && s.accent.gradient().is_none() {
+                        s.accent = Accent::Gradient(first, s.accent.gradient_end(first));
+                    } else if !gradient && s.accent.gradient().is_some() {
+                        s.accent = Accent::Color(first);
+                    }
+                });
+            })
+    };
+    div()
+        .flex()
+        .gap(theme::s_8())
+        .child(choice("accent-mode-solid", t!("accent.solid"), false))
+        .child(choice("accent-mode-gradient", t!("accent.gradient"), true))
+        .into_any_element()
+}
+
+/// Both stops use the same color picking tools as the existing custom solid accent.
+fn gradient_editor(
+    input: &Entity<TextInput>,
+    color: u32,
+    end: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let id = if end {
+        "accent-end-code"
+    } else {
+        "accent-code"
+    };
+    let strip_id = if end {
+        "accent-end-hue"
+    } else {
+        "accent-start-hue"
+    };
+    let label = if end {
+        t!("accent.end")
+    } else {
+        t!("accent.start")
+    };
+    let dot = div()
+        .size(theme::h_ctl_sm())
+        .rounded(theme::r_8())
+        .bg(theme::accent_preview(color));
+    let code = crate::components::field(input, window, cx)
+        .debug_selector(move || id.to_owned())
+        .w(theme::width_for_text(96.))
+        .h(theme::h_ctl_sm())
+        .text_size(theme::fs_12());
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme::s_4())
+        .child(
+            div()
+                .text_size(theme::fs_12())
+                .text_color(theme::text_muted())
+                .child(label.into_owned()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(theme::s_8())
+                .child(dot)
+                .child(
+                    crate::components::hue_strip(
+                        strip_id,
+                        theme::accent_preview,
+                        move |color, _, cx| {
+                            set(cx, |s| {
+                                if let Accent::Gradient(first, last) = s.accent {
+                                    s.accent = if end {
+                                        Accent::Gradient(first, color)
+                                    } else {
+                                        Accent::Gradient(color, last)
+                                    };
+                                }
+                            });
+                        },
+                    )
+                    .w(theme::scaled_px(288.)),
+                )
+                .child(code),
+        )
         .into_any_element()
 }
 
@@ -995,8 +1142,34 @@ impl SettingsPanel {
             && let Some(color) = Accent::parse_hex(&text)
         {
             set(cx, |s| {
-                if accent_color(s.accent) != color {
+                if let Accent::Gradient(_, last) = s.accent {
+                    s.accent = Accent::Gradient(color, last);
+                } else if accent_color(s.accent) != color {
                     s.accent = Accent::Color(color);
+                }
+            });
+        }
+        if matches!(event, InputEvent::Confirm | InputEvent::Cancel) {
+            window.focus(&self.focus, cx);
+            self.sync_accent_input(window, cx);
+        }
+    }
+
+    pub(super) fn on_accent_end_input(
+        &mut self,
+        input: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = input.read(cx).committed_text();
+        let complete = text.trim().trim_start_matches('#').len() == 6;
+        if (complete || *event == InputEvent::Confirm)
+            && let Some(color) = Accent::parse_hex(&text)
+        {
+            set(cx, |s| {
+                if let Accent::Gradient(first, _) = s.accent {
+                    s.accent = Accent::Gradient(first, color);
                 }
             });
         }
@@ -1047,17 +1220,21 @@ impl SettingsPanel {
                 }
             });
         }
-        let input = self.accent_input.clone();
-        if input.focus_handle(cx).is_focused(window) {
-            return;
-        }
-        let text = Accent::hex(accent_color(
-            SettingsStore::global(cx).read(cx).settings.accent,
-        ));
-        input.update(cx, |input, cx| {
-            if input.text() != text {
-                input.set_text(text, cx);
+        let accent = SettingsStore::global(cx).read(cx).settings.accent;
+        let first = accent_color(accent);
+        for (input, color) in [
+            (self.accent_input.clone(), first),
+            (self.accent_end_input.clone(), accent.gradient_end(first)),
+        ] {
+            if input.focus_handle(cx).is_focused(window) {
+                continue;
             }
-        });
+            let text = Accent::hex(color);
+            input.update(cx, |input, cx| {
+                if input.text() != text {
+                    input.set_text(text, cx);
+                }
+            });
+        }
     }
 }

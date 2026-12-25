@@ -285,9 +285,40 @@ pub(crate) enum Accent {
     Windows,
     /// 0xRRGGBB
     Color(u32),
+    /// Two RGB colors of a horizontal accent gradient.
+    Gradient(u32, u32),
 }
 
 impl Accent {
+    /// The solid representative is used where a gradient cannot replace an ink color.
+    pub(crate) fn midpoint(first: u32, last: u32) -> u32 {
+        let mut rgb = 0;
+        for shift in [0, 8, 16] {
+            rgb |= ((((first >> shift) & 255) + ((last >> shift) & 255)) / 2) << shift;
+        }
+        rgb
+    }
+
+    pub(crate) fn gradient(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Gradient(first, last) => Some((first, last)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn gradient_end(self, first: u32) -> u32 {
+        self.gradient().map_or_else(
+            || {
+                if first == 0x8e4ec6 {
+                    0x0e8a8a
+                } else {
+                    0x8e4ec6
+                }
+            },
+            |(_, last)| last,
+        )
+    }
+
     /// Parses `#rrggbb`, `rrggbb` or `#rgb`, case-insensitive.
     pub(crate) fn parse_hex(text: &str) -> Option<u32> {
         let digits = text.trim().trim_start_matches('#');
@@ -314,7 +345,20 @@ impl From<String> for Accent {
     fn from(text: String) -> Self {
         match text.trim().to_ascii_lowercase().as_str() {
             "windows" => Self::Windows,
-            other => Self::parse_hex(other).map_or(Self::Arke, Self::Color),
+            other => {
+                if let Some((first, last)) = other
+                    .strip_prefix("gradient:")
+                    .and_then(|s| s.split_once(':'))
+                {
+                    if let (Some(first), Some(last)) =
+                        (Self::parse_hex(first), Self::parse_hex(last))
+                    {
+                        return Self::Gradient(first, last);
+                    }
+                    return Self::Arke;
+                }
+                Self::parse_hex(other).map_or(Self::Arke, Self::Color)
+            }
         }
     }
 }
@@ -325,6 +369,11 @@ impl From<Accent> for String {
             Accent::Arke => "arke".into(),
             Accent::Windows => "windows".into(),
             Accent::Color(color) => Accent::hex(color).to_ascii_lowercase(),
+            Accent::Gradient(first, last) => format!(
+                "gradient:{}:{}",
+                Accent::hex(first).to_ascii_lowercase(),
+                Accent::hex(last).to_ascii_lowercase()
+            ),
         }
     }
 }
@@ -1297,6 +1346,16 @@ pub(crate) struct Settings {
     pub(crate) drag_default: crate::explorer::drop_policy::DragDefault,
     /// Ask before moving to the Recycle Bin. Permanent deletes are always confirmed by Windows.
     pub(crate) confirm_recycle: bool,
+    /// Safe Delete: delay before a small permanent deletion can be confirmed, in seconds.
+    pub(crate) safe_delete_delay_secs: u32,
+    /// Safe Delete: minimum recursive file count that uses the large-delete flow.
+    pub(crate) safe_delete_large_threshold: u32,
+    /// Safe Delete: number of separate pointer confirmations for a large/unknown deletion.
+    pub(crate) safe_delete_large_confirmations: u32,
+    /// Safe Delete: seconds to wait before the final click of a large deletion.
+    pub(crate) safe_delete_final_delay_secs: u32,
+    /// Skip confirmation only for a selection proved recursively empty (directories only).
+    pub(crate) safe_delete_skip_empty_dirs: bool,
     /// Ask when a rename changes the extension.
     pub(crate) warn_extension_change: bool,
     /// Copies, moves and deletes on the same physical drive run one after another.
@@ -1601,6 +1660,11 @@ impl Default for Settings {
             language: Language::default(),
             drag_default: crate::explorer::drop_policy::DragDefault::Explorer,
             confirm_recycle: false,
+            safe_delete_delay_secs: 2,
+            safe_delete_large_threshold: 100,
+            safe_delete_large_confirmations: 3,
+            safe_delete_final_delay_secs: 2,
+            safe_delete_skip_empty_dirs: true,
             warn_extension_change: true,
             queue_same_drive: true,
             verify_copies: false,
@@ -1688,6 +1752,23 @@ pub(crate) const NET_PLACES_MAX: usize = 6;
 const NET_PLACES_REMOVED_MAX: usize = 100;
 
 impl Settings {
+    /// Bound hand-edited values too; the UI uses the same getters.
+    pub(crate) fn safe_delete_delay_secs(&self) -> u32 {
+        self.safe_delete_delay_secs.min(30)
+    }
+    pub(crate) fn safe_delete_large_threshold(&self) -> u32 {
+        self.safe_delete_large_threshold.clamp(1, 1_000_000)
+    }
+    pub(crate) fn safe_delete_large_confirmations(&self) -> u32 {
+        self.safe_delete_large_confirmations.clamp(2, 10)
+    }
+    pub(crate) fn safe_delete_final_delay_secs(&self) -> u32 {
+        self.safe_delete_final_delay_secs.min(30)
+    }
+    pub(crate) fn safe_delete_skip_empty_dirs(&self) -> bool {
+        self.safe_delete_skip_empty_dirs
+    }
+
     /// Default sort from settings.
     pub(crate) fn default_sort(&self) -> SortSpec {
         SortSpec::by(
@@ -3451,6 +3532,28 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn safe_delete_defaults_and_bounds_and_round_trip() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.safe_delete_delay_secs(), 2);
+        assert_eq!(old.safe_delete_large_threshold(), 100);
+        assert_eq!(old.safe_delete_large_confirmations(), 3);
+        assert_eq!(old.safe_delete_final_delay_secs(), 2);
+        assert!(old.safe_delete_skip_empty_dirs());
+        let s: Settings = serde_json::from_str(r#"{"safe_delete_delay_secs":4,"safe_delete_large_threshold":250,"safe_delete_large_confirmations":5,"safe_delete_final_delay_secs":6,"safe_delete_skip_empty_dirs":false}"#).unwrap();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.safe_delete_delay_secs(), 4);
+        assert_eq!(back.safe_delete_large_threshold(), 250);
+        assert_eq!(back.safe_delete_large_confirmations(), 5);
+        assert_eq!(back.safe_delete_final_delay_secs(), 6);
+        assert!(!back.safe_delete_skip_empty_dirs());
+        let invalid: Settings = serde_json::from_str(r#"{"safe_delete_delay_secs":100,"safe_delete_large_threshold":0,"safe_delete_large_confirmations":1,"safe_delete_final_delay_secs":99}"#).unwrap();
+        assert_eq!(invalid.safe_delete_delay_secs(), 30);
+        assert_eq!(invalid.safe_delete_large_threshold(), 1);
+        assert_eq!(invalid.safe_delete_large_confirmations(), 2);
+        assert_eq!(invalid.safe_delete_final_delay_secs(), 30);
+    }
+
     /// A UTF-8 BOM from Notepad or PowerShell still loads instead of falling back to defaults,
     /// which would overwrite the settings on the next save.
     #[test]
@@ -4547,6 +4650,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(load(&path).unwrap().tint, Tint::White);
+        let gradient = Settings {
+            accent: Accent::Gradient(0x0078d4, 0xd6338a),
+            ..Settings::default()
+        };
+        save(&path, &gradient).unwrap();
+        assert_eq!(load(&path).unwrap().accent, gradient.accent);
+        assert_eq!(
+            Accent::from("gradient:#123:#abc".to_owned()),
+            Accent::Gradient(0x112233, 0xaabbcc)
+        );
+        assert_eq!(
+            Accent::from("gradient:#123:invalid".to_owned()),
+            Accent::Arke
+        );
         assert_eq!(Accent::parse_hex("#0af"), Some(0x00aaff));
         assert_eq!(Accent::parse_hex("0078d4"), Some(0x0078d4));
         assert_eq!(Accent::parse_hex("#0078d"), None);

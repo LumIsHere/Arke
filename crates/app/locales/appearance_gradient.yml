@@ -1,0 +1,72 @@
+accent.solid:
+  en: Solid color
+  zh-TW: 純色
+  zh-CN: 纯色
+  de: Einfarbig
+  es: Color sólido
+  pt-BR: Cor sólida
+  ja: 単色
+  ru: Сплошной цвет
+  fr: Couleur unie
+  ko: 단색
+  th: สีทึบ
+  vi: Màu đơn
+  it: Tinta unita
+  pl: Jednolity kolor
+  uk: Суцільний колір
+  sk: Jednofarebný
+  cs: Jednobarevný
+accent.gradient:
+  en: Gradient
+  zh-TW: 漸層
+  zh-CN: 渐变
+  de: Farbverlauf
+  es: Degradado
+  pt-BR: Gradiente
+  ja: グラデーション
+  ru: Градиент
+  fr: Dégradé
+  ko: 그라데이션
+  th: ไล่ระดับสี
+  vi: Chuyển sắc
+  it: Sfumatura
+  pl: Gradient
+  uk: Градієнт
+  sk: Prechod farieb
+  cs: Barevný přechod
+accent.start:
+  en: Start color
+  zh-TW: 起始顏色
+  zh-CN: 起始颜色
+  de: Startfarbe
+  es: Color inicial
+  pt-BR: Cor inicial
+  ja: 開始色
+  ru: Начальный цвет
+  fr: Couleur de départ
+  ko: 시작 색상
+  th: สีเริ่มต้น
+  vi: Màu đầu
+  it: Colore iniziale
+  pl: Kolor początkowy
+  uk: Початковий колір
+  sk: Počiatočná farba
+  cs: Počáteční barva
+accent.end:
+  en: End color
+  zh-TW: 結束顏色
+  zh-CN: 结束颜色
+  de: Endfarbe
+  es: Color final
+  pt-BR: Cor final
+  ja: 終了色
+  ru: Конечный цвет
+  fr: Couleur de fin
+  ko: 끝 색상
+  th: สีสุดท้าย
+  vi: Màu cuối
+  it: Colore finale
+  pl: Kolor końcowy
+  uk: Кінцевий колір
+  sk: Koncová farba
+  cs: Koncová barva

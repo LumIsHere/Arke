@@ -288,6 +288,13 @@ impl Explorer {
                     self.open_with_type_app(path, app.id.clone(), Self::owner_from(window));
                 }
             }
+            C::ChangeFolderIcon =>
+            {
+                #[cfg(windows)]
+                if let [(folder, true)] = targets.as_slice() {
+                    self.change_folder_icon(folder.clone(), window, cx);
+                }
+            }
             C::Properties => {
                 let mut targets = targets;
                 // The background menu: the folder shown.
@@ -676,6 +683,39 @@ impl Explorer {
                 )));
             }
         });
+    }
+
+    #[cfg(windows)]
+    fn change_folder_icon(&mut self, folder: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let owner = crate::shell::window_ref(window);
+        let (tx, rx) = flume::bounded(1);
+        spawn_thread("change-folder-icon", move || {
+            let _ = tx.send(crate::platform::windows::picker::change_folder_icon(
+                &folder, owner,
+            ));
+        });
+        cx.spawn(async move |this, cx| {
+            let result = rx
+                .recv_async()
+                .await
+                .unwrap_or(Err(crate::platform::error::PlatformError::HostGone));
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(true) => {
+                    // The folder's date may not change if desktop.ini already existed.
+                    crate::media::MediaStore::reread_icons(cx);
+                    this.reload(cx);
+                    cx.notify();
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    this.error = Some(
+                        t!("error.change_folder_icon_failed", error = err.to_string()).into_owned(),
+                    );
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Arke's own Properties window for `targets` (full path, whether it is a folder). None for

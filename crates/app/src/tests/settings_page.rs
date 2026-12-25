@@ -61,6 +61,30 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#2E8B3A");
     set(cx, Accent::Arke);
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#C2410C");
+
+    // Switch to the gradient mode: both stops editable, the first retains the chosen color.
+    click_drawn(cx, "accent-mode-gradient");
+    assert_eq!(chosen(cx), Accent::Gradient(0xc2410c, 0x8e4ec6));
+    assert!(cx.debug_bounds("accent-gradient-preview").is_some());
+    let end = cx
+        .debug_bounds("accent-end-code")
+        .expect("second gradient field")
+        .center();
+    cx.simulate_click(end, gpui::Modifiers::none());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("#008080");
+    cx.run_until_parked();
+    assert_eq!(chosen(cx), Accent::Gradient(0xc2410c, 0x008080));
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("#0078d4");
+    cx.run_until_parked();
+    assert_eq!(chosen(cx), Accent::Gradient(0x0078d4, 0x008080));
+    cx.simulate_keystrokes("enter");
+    click_drawn(cx, "accent-mode-solid");
+    assert_eq!(chosen(cx), Accent::Color(0x0078d4));
+    assert!(cx.debug_bounds("accent-end-code").is_none());
 }
 
 /// #772: in a narrow window the categories are icons; resting the pointer on them opens their

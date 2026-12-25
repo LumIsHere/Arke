@@ -308,6 +308,101 @@ on_off_row!(
     warn_extension_change
 );
 
+// File operations > Safe Delete.
+/// A bounded dropdown with an additional choice for a valid hand-edited threshold.
+fn numeric_choices(
+    values: impl IntoIterator<Item = u32>,
+    current: u32,
+) -> Vec<(u32, Cow<'static, str>)> {
+    let mut values: Vec<u32> = values.into_iter().chain([current]).collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+        .into_iter()
+        .map(|v| (v, Cow::Owned(v.to_string())))
+        .collect()
+}
+
+pub(super) fn safe_delete_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let current = p.s.safe_delete_delay_secs();
+    card(
+        Icon::Lock,
+        t!("settings.safe_delete_delay"),
+        Some(t!("settings.safe_delete_delay_desc")),
+        choice(
+            "safe-delete-delay",
+            &numeric_choices(0..=30, current),
+            current,
+            |st, v| st.safe_delete_delay_secs = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn safe_delete_threshold(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let current = p.s.safe_delete_large_threshold();
+    let values = [
+        1, 5, 10, 20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000, 5000, 10000, 50000, 100000,
+        250000, 500000, 1000000,
+    ];
+    card(
+        Icon::Folder,
+        t!("settings.safe_delete_threshold"),
+        Some(t!("settings.safe_delete_threshold_desc")),
+        choice(
+            "safe-delete-threshold",
+            &numeric_choices(values, current),
+            current,
+            |st, v| st.safe_delete_large_threshold = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn safe_delete_confirmations(
+    p: &Page<'_>,
+    _: &mut Context<SettingsPanel>,
+) -> AnyElement {
+    let current = p.s.safe_delete_large_confirmations();
+    card(
+        Icon::Check,
+        t!("settings.safe_delete_confirmations"),
+        Some(t!("settings.safe_delete_confirmations_desc")),
+        choice(
+            "safe-delete-confirmations",
+            &numeric_choices(2..=10, current),
+            current,
+            |st, v| st.safe_delete_large_confirmations = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn safe_delete_final_delay(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let current = p.s.safe_delete_final_delay_secs();
+    card(
+        Icon::Lock,
+        t!("settings.safe_delete_final_delay"),
+        Some(t!("settings.safe_delete_final_delay_desc")),
+        choice(
+            "safe-delete-final-delay",
+            &numeric_choices(0..=30, current),
+            current,
+            |st, v| st.safe_delete_final_delay_secs = v,
+            p.ui,
+        ),
+    )
+}
+
+on_off_row!(
+    safe_delete_skip_empty,
+    Icon::Folder,
+    t!("settings.safe_delete_skip_empty"),
+    Some(t!("settings.safe_delete_skip_empty_desc")),
+    "safe-delete-skip-empty",
+    safe_delete_skip_empty_dirs
+);
+
 // Integration › Other programs.
 
 /// What the external copy program's empty field shows: its syntax by example (`external.rs`).

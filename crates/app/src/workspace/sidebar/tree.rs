@@ -1820,7 +1820,7 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
                         .h_full()
                         .w(relative(space.used))
                         .rounded(theme::R_FULL)
-                        .bg(theme::usage_fill(space.used)),
+                        .bg(theme::usage_background(space.used)),
                 ),
         )
 }

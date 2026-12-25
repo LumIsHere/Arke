@@ -278,41 +278,41 @@ ctx.split_off:
   sk: Späť na jeden panel
   cs: Zpět na jeden panel
 menu.set_background:
-  en: Set as Arke background
-  zh-TW: "設為 Arke 背景"
-  zh-CN: 设为 Arke 背景
-  de: Als Arke-Hintergrund festlegen
-  es: Establecer como fondo de Arke
-  pt-BR: Definir como plano de fundo do Arke
-  ja: Arke の背景に設定
-  ru: "Сделать фоном Arke"
-  fr: "Définir comme arrière-plan d'Arke"
-  ko: "Arke 배경으로 설정"
-  th: "ตั้งเป็นพื้นหลังของ Arke"
-  vi: Đặt làm nền của Arke
-  it: Imposta come sfondo di Arke
-  pl: Ustaw jako tło Arke
-  uk: Зробити фоном Arke
-  sk: Nastaviť ako pozadie Arke
-  cs: Nastavit jako pozadí Arke
+  en: Set as Amber Explorer background
+  zh-TW: "設為 Amber Explorer 背景"
+  zh-CN: 设为 Amber Explorer 背景
+  de: Als Amber Explorer-Hintergrund festlegen
+  es: Establecer como fondo de Amber Explorer
+  pt-BR: Definir como plano de fundo do Amber Explorer
+  ja: Amber Explorer の背景に設定
+  ru: "Сделать фоном Amber Explorer"
+  fr: "Définir comme arrière-plan d'Amber Explorer"
+  ko: "Amber Explorer 배경으로 설정"
+  th: "ตั้งเป็นพื้นหลังของ Amber Explorer"
+  vi: Đặt làm nền của Amber Explorer
+  it: Imposta come sfondo di Amber Explorer
+  pl: Ustaw jako tło Amber Explorer
+  uk: Зробити фоном Amber Explorer
+  sk: Nastaviť ako pozadie Amber Explorer
+  cs: Nastavit jako pozadí Amber Explorer
 menu.import_settings:
-  en: Import as Arke settings
-  zh-TW: 匯入 Arke 設定
-  zh-CN: 导入 Arke 设置
-  de: Als Arke-Einstellungen importieren
-  es: Importar como configuración de Arke
-  pt-BR: Importar como configurações do Arke
-  ja: Arke の設定としてインポート
-  ru: "Импортировать как параметры Arke"
-  fr: "Importer comme paramètres d'Arke"
-  ko: "Arke 설정으로 가져오기"
-  th: "นำเข้าเป็นการตั้งค่าของ Arke"
-  vi: Nhập làm cài đặt Arke
-  it: Importa come impostazioni di Arke
-  pl: Importuj jako ustawienia Arke
-  uk: Імпортувати як налаштування Arke
-  sk: Importovať ako nastavenia Arke
-  cs: Importovat jako nastavení Arke
+  en: Import as Amber Explorer settings
+  zh-TW: 匯入 Amber Explorer 設定
+  zh-CN: 导入 Amber Explorer 设置
+  de: Als Amber Explorer-Einstellungen importieren
+  es: Importar como configuración de Amber Explorer
+  pt-BR: Importar como configurações do Amber Explorer
+  ja: Amber Explorer の設定としてインポート
+  ru: "Импортировать как параметры Amber Explorer"
+  fr: "Importer comme paramètres d'Amber Explorer"
+  ko: "Amber Explorer 설정으로 가져오기"
+  th: "นำเข้าเป็นการตั้งค่าของ Amber Explorer"
+  vi: Nhập làm cài đặt Amber Explorer
+  it: Importa come impostazioni di Amber Explorer
+  pl: Importuj jako ustawienia Amber Explorer
+  uk: Імпортувати як налаштування Amber Explorer
+  sk: Importovať ako nastavenia Amber Explorer
+  cs: Importovat jako nastavení Amber Explorer
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式
@@ -2370,59 +2370,59 @@ tray.open:
   sk: Nové okno
   cs: Nové okno
 tray.takeover:
-  en: Open folders in Arke
-  zh-TW: 用 Arke 開啟資料夾
-  zh-CN: 用 Arke 打开文件夹
-  de: Ordner in Arke öffnen
-  es: Abrir carpetas en Arke
-  pt-BR: Abrir pastas no Arke
-  ja: フォルダーを Arke で開く
-  ru: "Открывать папки в Arke"
-  fr: "Ouvrir les dossiers dans Arke"
-  ko: "Arke에서 폴더 열기"
-  th: "เปิดโฟลเดอร์ใน Arke"
-  vi: Mở thư mục bằng Arke
-  it: Apri le cartelle in Arke
-  pl: Otwieraj foldery w Arke
-  uk: Відкривати папки в Arke
-  sk: Otvárať priečinky v Arke
-  cs: Otevírat složky v Arke
+  en: Open folders in Amber Explorer
+  zh-TW: 用 Amber Explorer 開啟資料夾
+  zh-CN: 用 Amber Explorer 打开文件夹
+  de: Ordner in Amber Explorer öffnen
+  es: Abrir carpetas en Amber Explorer
+  pt-BR: Abrir pastas no Amber Explorer
+  ja: フォルダーを Amber Explorer で開く
+  ru: "Открывать папки в Amber Explorer"
+  fr: "Ouvrir les dossiers dans Amber Explorer"
+  ko: "Amber Explorer에서 폴더 열기"
+  th: "เปิดโฟลเดอร์ใน Amber Explorer"
+  vi: Mở thư mục bằng Amber Explorer
+  it: Apri le cartelle in Amber Explorer
+  pl: Otwieraj foldery w Amber Explorer
+  uk: Відкривати папки в Amber Explorer
+  sk: Otvárať priečinky v Amber Explorer
+  cs: Otevírat složky v Amber Explorer
 tray.quit:
-  en: Quit Arke
-  zh-TW: 結束 Arke
-  zh-CN: 退出 Arke
-  de: Arke beenden
-  es: Salir de Arke
-  pt-BR: Sair do Arke
-  ja: Arke を終了
-  ru: "Выйти из Arke"
-  fr: "Quitter Arke"
-  ko: "Arke 종료"
-  th: "ออกจาก Arke"
-  vi: Thoát Arke
-  it: Esci da Arke
-  pl: Zakończ Arke
-  uk: Вийти з Arke
-  sk: Ukončiť Arke
-  cs: Ukončit Arke
+  en: Quit Amber Explorer
+  zh-TW: 結束 Amber Explorer
+  zh-CN: 退出 Amber Explorer
+  de: Amber Explorer beenden
+  es: Salir de Amber Explorer
+  pt-BR: Sair do Amber Explorer
+  ja: Amber Explorer を終了
+  ru: "Выйти из Amber Explorer"
+  fr: "Quitter Amber Explorer"
+  ko: "Amber Explorer 종료"
+  th: "ออกจาก Amber Explorer"
+  vi: Thoát Amber Explorer
+  it: Esci da Amber Explorer
+  pl: Zakończ Amber Explorer
+  uk: Вийти з Amber Explorer
+  sk: Ukončiť Amber Explorer
+  cs: Ukončit Amber Explorer
 tray.update:
-  en: "Update to Arke %{version}"
-  zh-TW: "更新到 Arke %{version}"
-  zh-CN: "更新到 Arke %{version}"
-  de: Auf Arke %{version} aktualisieren
-  es: Actualizar a Arke %{version}
-  pt-BR: Atualizar para o Arke %{version}
-  ja: Arke %{version} に更新
-  ru: "Обновить до Arke %{version}"
-  fr: "Mettre à jour vers Arke %{version}"
-  ko: "Arke %{version}(으)로 업데이트"
-  th: "อัปเดตเป็น Arke %{version}"
-  vi: Cập nhật lên Arke %{version}
-  it: Aggiorna ad Arke %{version}
-  pl: Zaktualizuj do Arke %{version}
-  uk: Оновити до Arke %{version}
-  sk: Aktualizovať na Arke %{version}
-  cs: Aktualizovat na Arke %{version}
+  en: "Update to Amber Explorer %{version}"
+  zh-TW: "更新到 Amber Explorer %{version}"
+  zh-CN: "更新到 Amber Explorer %{version}"
+  de: Auf Amber Explorer %{version} aktualisieren
+  es: Actualizar a Amber Explorer %{version}
+  pt-BR: Atualizar para o Amber Explorer %{version}
+  ja: Amber Explorer %{version} に更新
+  ru: "Обновить до Amber Explorer %{version}"
+  fr: "Mettre à jour vers Amber Explorer %{version}"
+  ko: "Amber Explorer %{version}(으)로 업데이트"
+  th: "อัปเดตเป็น Amber Explorer %{version}"
+  vi: Cập nhật lên Amber Explorer %{version}
+  it: Aggiorna ad Amber Explorer %{version}
+  pl: Zaktualizuj do Amber Explorer %{version}
+  uk: Оновити до Amber Explorer %{version}
+  sk: Aktualizovať na Amber Explorer %{version}
+  cs: Aktualizovat na Amber Explorer %{version}
 menu.host_blocked:
   en: "The Windows menu was blocked (usually by antivirus)"
   zh-TW: "Windows 選單遭到封鎖（通常是防毒軟體）"
@@ -5471,3 +5471,41 @@ access.empty_bin:
   uk: О
   sk: V
   cs: V
+
+# Local fork: per-folder icon customization.
+menu.change_folder_icon:
+  en: "Change folder icon..."
+  zh-TW: "變更資料夾圖示..."
+  zh-CN: "更改文件夹图标..."
+  de: "Ordnersymbol ändern..."
+  es: "Cambiar icono de carpeta..."
+  pt-BR: "Alterar ícone da pasta..."
+  ja: "フォルダーアイコンを変更..."
+  ru: "Изменить значок папки..."
+  fr: "Changer l’icône du dossier..."
+  ko: "폴더 아이콘 변경..."
+  th: "เปลี่ยนไอคอนโฟลเดอร์..."
+  vi: "Đổi biểu tượng thư mục..."
+  it: "Cambia icona cartella..."
+  pl: "Zmień ikonę folderu..."
+  uk: "Змінити значок папки..."
+  sk: "Zmeniť ikonu priečinka..."
+  cs: "Změnit ikonu složky..."
+error.change_folder_icon_failed:
+  en: "Could not change the folder icon: %{error}"
+  zh-TW: "無法變更資料夾圖示：%{error}"
+  zh-CN: "无法更改文件夹图标：%{error}"
+  de: "Ordnersymbol konnte nicht geändert werden: %{error}"
+  es: "No se pudo cambiar el icono de carpeta: %{error}"
+  pt-BR: "Não foi possível alterar o ícone da pasta: %{error}"
+  ja: "フォルダーアイコンを変更できませんでした：%{error}"
+  ru: "Не удалось изменить значок папки: %{error}"
+  fr: "Impossible de changer l’icône du dossier : %{error}"
+  ko: "폴더 아이콘을 변경할 수 없습니다: %{error}"
+  th: "เปลี่ยนไอคอนโฟลเดอร์ไม่ได้: %{error}"
+  vi: "Không thể đổi biểu tượng thư mục: %{error}"
+  it: "Impossibile cambiare l’icona della cartella: %{error}"
+  pl: "Nie można zmienić ikony folderu: %{error}"
+  uk: "Не вдалося змінити значок папки: %{error}"
+  sk: "Nepodarilo sa zmeniť ikonu priečinka: %{error}"
+  cs: "Ikonu složky nelze změnit: %{error}"

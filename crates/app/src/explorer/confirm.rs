@@ -18,7 +18,8 @@
 //! meant to be undoable: it opens on Cancel, and Y does nothing. Where some items do fit, a third
 //! button between the two deletes only those.
 //! Delete confirmations are the exception to keyboard activation: only a pointer can confirm.
-//! Permanent delete always asks here, so the Windows copy engine never shows its own prompt.
+//! Permanent delete asks here unless a strictly empty directory-only plan was verified.
+//! No unconfirmed operation may enter the ordinary permanent-delete engine.
 //!
 //! The keys are [`ConfirmKeys`], given to the dialog by [`confirm_keys`]: the Recycle Bin's
 //! confirmation uses the same, so both answer the keyboard alike (#844).
@@ -35,7 +36,7 @@ use rust_i18n::t;
 
 use super::Explorer;
 use super::bin_ask;
-use super::delete_guard::{Advance, DeleteCount, DeleteGuard, count_delete};
+use super::delete_guard::{Advance, DeleteCount, DeleteGuard, DeletePolicy, EmptyDirPlan, count_delete};
 use super::ops::{OpFollowUp, PropertiesAsk, TakenName};
 use crate::components::dialog::{DialogNext, DialogPrev};
 use crate::shell::{BinAnswer, BinQuestion, FileOp};
@@ -418,8 +419,15 @@ impl Explorer {
             ConfirmAction::Bin(ask) => Some(&ask.question.over),
             _ => None,
         };
+        let policy = DeletePolicy::from_settings(&crate::settings::SettingsStore::global(cx).read(cx).settings);
+        // A recycle unexpectedly redirected to permanent deletion still asks,
+        // as does the Recycle Bin itself. Only an explicit normal delete may
+        // try the strictly directory-only shortcut.
+        let skip_empty = policy.skip_empty_dirs && matches!(
+            &action, ConfirmAction::Op(FileOp::Delete { recycle: false, .. }, _)
+        );
         let guard = paths.map(|paths| {
-            let guard = DeleteGuard::new(cx.background_executor().now());
+            let guard = DeleteGuard::with_policy(cx.background_executor().now(), policy);
             let id = guard.id();
             let fs = self.services.fs.clone();
             let paths = paths.clone();
@@ -427,22 +435,34 @@ impl Explorer {
             // single-threaded test executor. Dropping the sender fails closed to a bulk ask.
             let (report, count) = flume::bounded(1);
             super::spawn_thread("classify-delete", move || {
-                let _ = report.send(count_delete(fs.as_ref(), &paths));
+                let counted = count_delete(fs.as_ref(), &paths);
+                let plan = if skip_empty && counted == DeleteCount::Exact(0) {
+                    EmptyDirPlan::classify(&paths)
+                } else { None };
+                let _ = report.send((counted, plan));
             });
-            cx.spawn(async move |this, cx| {
-                let counted = count.recv_async().await.unwrap_or(DeleteCount::AtLeast(0));
-                let _ = this.update(cx, |this, cx| {
-                    let Some(guard) = this
-                        .confirm_dialog
-                        .open
-                        .as_mut()
-                        .and_then(|c| c.guard.as_mut())
-                    else {
-                        return;
-                    };
-                    if guard.id() != id {
+            cx.spawn_in(window, async move |this, cx| {
+                let (counted, plan) = count.recv_async().await.unwrap_or((DeleteCount::AtLeast(0), None));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !this.confirm_dialog.open.as_ref().and_then(|c| c.guard.as_ref())
+                        .is_some_and(|guard| guard.id() == id) {
                         return;
                     }
+                    if let Some(plan) = plan {
+                        // Classification cannot approve the normal recursive
+                        // delete. Consume only the exact matching dialog and
+                        // dispatch the verified, nonrecursive directory plan.
+                        if let Some(confirm) = this.confirm_dialog.open.take_if(|c| matches!(
+                            &c.action, ConfirmAction::Op(FileOp::Delete { recycle: false, .. }, _)
+                        )) && let ConfirmAction::Op(FileOp::Delete { paths, .. }, follow) = confirm.action {
+                            window.focus(&this.list_focus, cx);
+                            this.run_empty_dirs(plan, paths, follow, cx);
+                            return;
+                        }
+                    }
+                    let Some(guard) = this.confirm_dialog.open.as_mut().and_then(|c| c.guard.as_mut()) else {
+                        return;
+                    };
                     guard.set_count(counted, cx.background_executor().now());
                     let step = guard.step();
                     if guard.locked(cx.background_executor().now()) {

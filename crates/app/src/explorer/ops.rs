@@ -4171,6 +4171,46 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Execute only a verified directory-only plan. There is deliberately no
+    /// JobEnv/FileOp delete execution here: if any path changes or becomes
+    /// nonempty the operation stops, and no admin or recursive retry is offered.
+    pub(super) fn run_empty_dirs(
+        &mut self,
+        plan: super::delete_guard::EmptyDirPlan,
+        paths: Vec<PathBuf>,
+        follow: OpFollowUp,
+        cx: &mut Context<Self>,
+    ) {
+        let op = FileOp::Delete { paths, recycle: false };
+        let verb = op.verb();
+        let count = crate::op_center::item_count(&op) as u64;
+        let tx = self.events_tx.clone();
+        self.running.start();
+        self.notice.text = None;
+        if let Some(deleted) = &follow.deleted {
+            self.awaited.reselect = Some(deleted.clone());
+        }
+        let (job, progress) = self.track_op(verb, op.subject(), op.listed(), cx);
+        spawn_thread("empty-directory-delete", move || {
+            let result = plan.remove(&progress).map(|done| {
+                if done {
+                    progress.done.store(count, std::sync::atomic::Ordering::Relaxed);
+                    OpOutcome::Done
+                } else { OpOutcome::Cancelled }
+            }).map_err(ShellError::from);
+            // Only a successful operation can use FileOp's *reporting* metadata
+            // for selection and sidebar invalidation. On error, None also
+            // prevents ordinary elevated/retry delete offers.
+            let reported_op = matches!(result, Ok(OpOutcome::Done)).then_some(Box::new(op));
+            deliver(&tx, AppEvent::OpFinished {
+                verb,
+                result,
+                follow: Box::new(OpFollowUp { job, op: reported_op, ..follow }),
+            });
+        });
+        cx.notify();
+    }
+
     pub(crate) fn run_op(&mut self, op: FileOp, follow: OpFollowUp, cx: &mut Context<Self>) {
         let env = JobEnv {
             merged: follow.merged.clone(),

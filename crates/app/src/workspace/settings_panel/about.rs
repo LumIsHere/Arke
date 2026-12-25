@@ -190,7 +190,7 @@ fn about_header() -> AnyElement {
                     div()
                         .text_size(theme::fs_20())
                         .font_weight(theme::FW_STRONG)
-                        .child(readable("Arke")),
+                        .child(readable(crate::brand::NAME)),
                 )
                 .child(
                     div()
@@ -208,6 +208,12 @@ fn about_header() -> AnyElement {
                             )
                             .into_owned(),
                         )),
+                )
+                .child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(readable(t!("settings.about_fork_origin").into_owned())),
                 )
                 .child(about_legal())
                 .child(about_star()),

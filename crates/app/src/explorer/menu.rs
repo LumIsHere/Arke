@@ -278,6 +278,8 @@ pub(crate) enum MenuCommand {
     /// Windows Properties dialog, opened in the menu process so third-party property sheets stay
     /// out of Arke.
     Properties,
+    /// Open the Windows icon picker for one folder.
+    ChangeFolderIcon,
     /// Open with the nth app the user added (see [`open_with_list`]).
     OpenWith(usize),
     /// A file's "Open with" submenu: open with the nth app Windows offers for its type, as read
@@ -407,6 +409,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::TogglePin => Icon::Pin,
         C::NewTextFile | C::NewFileIn => Icon::Plus,
         C::Properties => Icon::Info,
+        C::ChangeFolderIcon => Icon::Image,
         C::OpenWith(_) | C::OpenWithType(_) | C::ChooseApp => Icon::OpenWith,
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
@@ -488,6 +491,7 @@ pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
         C::Rename => "rename",
         C::Delete | C::TakeOffShelf => "delete",
         C::Properties => "properties",
+        C::ChangeFolderIcon => "change_folder_icon",
         C::Custom(key) => key,
         _ => return None,
     })

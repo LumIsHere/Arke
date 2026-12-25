@@ -61,7 +61,9 @@ use arke_core::{Entry, EntryKind};
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::explorer::delete_guard::{Advance, DeleteCount, DeleteGuard, count_delete};
+use crate::explorer::delete_guard::{
+    Advance, DeleteCount, DeleteGuard, DeletePolicy, count_delete,
+};
 use crate::explorer::restore_undo::Restoring;
 use crate::explorer::{
     ConfirmButton, ConfirmKeys, Cues, DragPreview, DraggedFiles, Explorer, IconSize, MenuConfirm,
@@ -1788,7 +1790,10 @@ impl RecycleBin {
         self.ask_keys.keys.let_go();
         self.ask_keys.keys.set_pointer_only(true);
         let now = cx.background_executor().now();
-        let mut guard = DeleteGuard::new(now);
+        let policy = DeletePolicy::from_settings(
+            &crate::settings::SettingsStore::global(cx).read(cx).settings,
+        );
+        let mut guard = DeleteGuard::with_policy(now, policy);
         let id = guard.id();
         if job == Job::Purge {
             // Regular files listed by the shell already count as one regardless of their size.

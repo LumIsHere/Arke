@@ -331,7 +331,11 @@ fn main() {
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);
-    let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    // Amber Explorer is a source-only fork. Never fetch/install upstream Arke releases,
+    // even if release tooling passes the upstream repository. Enable a dedicated signed
+    // fork channel only after it exists.
+    println!("cargo:rerun-if-env-changed=ARKE_RELEASES_REPO");
+    let repo = "";
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");

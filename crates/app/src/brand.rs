@@ -13,6 +13,9 @@ use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Styled, d
 
 use crate::theme;
 
+/// Public product name of this modified version, separate from legacy storage identifiers.
+pub(crate) const NAME: &str = "Amber Explorer";
+
 static SMALL: LazyLock<Arc<Image>> =
     LazyLock::new(|| png(include_bytes!("../assets/brand/arke-32.png")));
 static LARGE: LazyLock<Arc<Image>> =

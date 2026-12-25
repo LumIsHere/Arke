@@ -106,7 +106,7 @@ impl Switch {
     /// Just the drawing, for a row that takes the click and tells screen readers about the switch
     /// itself (the search panel's content search). `usable` false greys it.
     pub fn look(on: bool, usable: bool) -> Div {
-        track(on, usable).bg(track_color(on, usable)).child(
+        track(on, usable).bg(track_fill(on, usable)).child(
             thumb()
                 .ml(travel(if on { 1. } else { 0. }))
                 .bg(thumb_color(on, usable)),
@@ -150,6 +150,14 @@ fn track_color(on: bool, enabled: bool) -> Rgba {
         (false, true) => theme::wash_strong(),
         (true, false) => theme::fill_disabled(),
         (false, false) => theme::wash(),
+    }
+}
+
+fn track_fill(on: bool, enabled: bool) -> gpui::Background {
+    if on && enabled {
+        theme::signal_fill()
+    } else {
+        track_color(on, enabled).into()
     }
 }
 
@@ -239,7 +247,7 @@ impl RenderOnce for Switch {
                     .when_some(press, InteractiveElement::group)
                     // Only pressed: under the pointer the track keeps its color, so the fade of
                     // the switch just clicked (the pointer is still on it) shows.
-                    .when(on, |d| d.active(|s| s.bg(theme::accent_pressed())))
+                    .when(on, |d| d.active(|s| s.bg(theme::signal_pressed_fill())))
                     .when_some(on_toggle, |d, handler| {
                     d.on_click(move |_, window, cx| {
                         let serial = LAST_TOGGLE
@@ -253,14 +261,21 @@ impl RenderOnce for Switch {
         match playing {
             Some(serial) => el
                 .with_animation(("switch-track", serial), motion::fast(), move |el, t| {
-                    el.bg(theme::blend(
-                        track_color(false, enabled),
-                        track_color(true, enabled),
-                        place(t),
-                    ))
+                    if enabled {
+                        el.bg(theme::signal_transition_fill(
+                            track_color(false, true),
+                            place(t),
+                        ))
+                    } else {
+                        el.bg(theme::blend(
+                            track_color(false, false),
+                            track_color(true, false),
+                            place(t),
+                        ))
+                    }
                 })
                 .into_any_element(),
-            None => el.bg(track_color(on, enabled)).into_any_element(),
+            None => el.bg(track_fill(on, enabled)).into_any_element(),
         }
     }
 }

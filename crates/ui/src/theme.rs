@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use arke_core::filetype::FileKind;
 use arke_core::tags::TagColor;
-use gpui::{BoxShadow, FontWeight, Hsla, Pixels, Rgba, point, px};
+use gpui::{Background, BoxShadow, FontWeight, Hsla, Pixels, Rgba, point, px};
 
 use crate::assets::Icon;
 
@@ -1087,6 +1087,9 @@ static ACCENT: [AtomicU32; 4] = [
 /// palette's own.
 static ACCENT_WASH: [AtomicU32; 2] = [AtomicU32::new(NO_ACCENT), AtomicU32::new(NO_ACCENT)];
 
+/// Contrast-checked gradient endpoints: normal, hover, pressed for the light and dark palettes.
+static ACCENT_GRADIENT: [AtomicU32; 12] = [const { AtomicU32::new(NO_ACCENT) }; 12];
+
 /// [`ACCENT_WASH`] for the selected rows of a list ([`Palette::a_selected`]).
 static ACCENT_SELECTED: [AtomicU32; 2] = [AtomicU32::new(NO_ACCENT), AtomicU32::new(NO_ACCENT)];
 
@@ -1115,6 +1118,11 @@ pub fn accent_from_hue(hue: f32) -> u32 {
 
 /// Sets the accent (`None` restores Arke orange). Returns whether it changed; windows must repaint if so.
 pub fn set_accent(color: Option<u32>) -> bool {
+    set_accent_with_gradient(color, None)
+}
+
+/// Updates the ordinary ink accent and an optional native two-stop background.
+pub fn set_accent_with_gradient(color: Option<u32>, gradient: Option<(u32, u32)>) -> bool {
     let values = match color {
         None => [NO_ACCENT; 4],
         Some(rgb) => {
@@ -1139,6 +1147,34 @@ pub fn set_accent(color: Option<u32>) -> bool {
     }
     let mut changed = false;
     for (slot, value) in ACCENT.iter().zip(values) {
+        changed |= slot.swap(value, Ordering::Relaxed) != value;
+    }
+    let mut stops = [NO_ACCENT; 12];
+    if let Some((first, last)) = gradient
+        && color.is_some()
+    {
+        for (dark, palette) in [(false, &LIGHT), (true, dark_palette())] {
+            let base = usize::from(dark) * 2;
+            let signal = hex(values[base]);
+            let on = hex(values[base + 1]);
+            let first = accent_for(hex(first), palette).0;
+            let last = accent_for(hex(last), palette).0;
+            for (state, shift) in [0., HOVER_SHIFT, PRESSED_SHIFT].into_iter().enumerate() {
+                let move_color = |c| {
+                    if shift == 0. {
+                        c
+                    } else {
+                        toward_paper(c, dark, shift)
+                    }
+                };
+                let (a, b) = readable_gradient(move_color(first), move_color(last), signal, on);
+                let at = usize::from(dark) * 6 + state * 2;
+                stops[at] = pack(a);
+                stops[at + 1] = pack(b);
+            }
+        }
+    }
+    for (slot, value) in ACCENT_GRADIENT.iter().zip(stops) {
         changed |= slot.swap(value, Ordering::Relaxed) != value;
     }
     if changed {
@@ -1201,6 +1237,44 @@ fn accent_for(color: Rgba, palette: &Palette) -> (Rgba, Rgba) {
         deep
     };
     (signal, on)
+}
+
+/// Pull both endpoints towards the legible representative only as far as needed. Test the
+/// intervening sRGB colors as well: interpolating two bright saturated colors may darken them.
+fn readable_gradient(a: Rgba, b: Rgba, signal: Rgba, on: Rgba) -> (Rgba, Rgba) {
+    for step in 0..=32 {
+        let amount = step as f32 / 32.;
+        let first = hex(pack(mix(a, signal, amount)));
+        let last = hex(pack(mix(b, signal, amount)));
+        if (0..=32).all(|i| contrast(on, mix(first, last, i as f32 / 32.)) >= ACCENT_CONTRAST) {
+            return (first, last);
+        }
+    }
+    (signal, signal)
+}
+
+#[cfg(test)]
+#[test]
+fn gradient_has_a_readable_foreground_in_both_themes() {
+    for palette in [&LIGHT, &DARK, &GRAY, &PURE] {
+        let a = hex(0x0078d4);
+        let b = hex(0xd6338a);
+        let (signal, on) = accent_for(mix(a, b, 0.5), palette);
+        let (first, last) = readable_gradient(
+            accent_for(a, palette).0,
+            accent_for(b, palette).0,
+            signal,
+            on,
+        );
+        // Normal, hover and pressed use the same common ink. Sample the full interpolation.
+        for (a, b) in [(first, last), (hex(0x000000), hex(0xffffff))] {
+            let (a, b) = readable_gradient(a, b, signal, on);
+            for i in 0..=32 {
+                assert!(contrast(on, mix(a, b, i as f32 / 32.)) >= 4.49);
+            }
+        }
+        assert_ne!(pack(first), pack(last), "blue-pink remains a gradient");
+    }
 }
 
 fn pack(c: Rgba) -> u32 {
@@ -1982,6 +2056,15 @@ pub const USAGE_DANGER: f32 = 0.9;
 /// The fill of a drive's usage bar (the sidebar's and Home's): the accent, like other progress,
 /// red when nearly full. A gray bar left the accent nowhere on Home, so a new accent looked like it
 /// did nothing (#716).
+/// The drive bars may use a gradient, but nearly-full drives must still be solid danger red.
+pub fn usage_background(used: f32) -> Background {
+    if used > USAGE_DANGER {
+        usage_fill(used).into()
+    } else {
+        signal_fill()
+    }
+}
+
 pub fn usage_fill(used: f32) -> Rgba {
     if used > USAGE_DANGER {
         danger()
@@ -2111,6 +2194,50 @@ pub fn accent_hover() -> Rgba {
     toward_paper(signal(), is_dark(), HOVER_SHIFT)
 }
 /// The fill of an accent-filled control while pressed.
+/// Full background for an accent-filled control. Ordinary ink and borders stay solid.
+pub fn signal_fill() -> Background {
+    gradient_fill(0, signal())
+}
+
+pub fn signal_hover_fill() -> Background {
+    gradient_fill(1, accent_hover())
+}
+
+pub fn signal_pressed_fill() -> Background {
+    gradient_fill(2, accent_pressed())
+}
+
+/// Blend a switch track from its unselected solid color into the selected accent.
+pub fn signal_transition_fill(from: Rgba, t: f32) -> Background {
+    let at = usize::from(is_dark()) * 6;
+    let a = ACCENT_GRADIENT[at].load(Ordering::Relaxed);
+    let b = ACCENT_GRADIENT[at + 1].load(Ordering::Relaxed);
+    if a == NO_ACCENT || b == NO_ACCENT {
+        blend(from, signal(), t).into()
+    } else {
+        gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(blend(from, hex(a), t), 0.),
+            gpui::linear_color_stop(blend(from, hex(b), t), 1.),
+        )
+    }
+}
+
+fn gradient_fill(state: usize, fallback: Rgba) -> Background {
+    let at = usize::from(is_dark()) * 6 + state * 2;
+    let a = ACCENT_GRADIENT[at].load(Ordering::Relaxed);
+    let b = ACCENT_GRADIENT[at + 1].load(Ordering::Relaxed);
+    if a == NO_ACCENT || b == NO_ACCENT {
+        fallback.into()
+    } else {
+        gpui::linear_gradient(
+            90.,
+            gpui::linear_color_stop(hex(a), 0.),
+            gpui::linear_color_stop(hex(b), 1.),
+        )
+    }
+}
+
 pub fn accent_pressed() -> Rgba {
     toward_paper(signal(), is_dark(), PRESSED_SHIFT)
 }

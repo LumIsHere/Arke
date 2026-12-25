@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Local modification, 2026-12-25: guard irreversible deletion in this build.
-//! This state never performs an operation. Only a new deliberate confirmation
-//! can return Confirmed; a timer or completed file count can only unlock a button.
+//! Only a new deliberate confirmation can return Confirmed; a timer or completed
+//! file count can only unlock a button. Proven empty directory shells have a
+//! separate directory-only plan, which never goes through the ordinary delete.
 
 use arke_core::{Entry, EntryKind, Fs, fs::DirIter};
 use std::collections::HashSet;
@@ -19,6 +20,44 @@ const MAX_OPEN_DIRS: usize = 256;
 const REPARSE_POINT: u32 = 0x400;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+mod empty_dirs;
+pub(crate) use empty_dirs::EmptyDirPlan;
+
+/// Snapshot the user's policy once per question. Corrupted or older settings
+/// must not turn an uncertain scan into a one-click confirmation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DeletePolicy {
+    delay: Duration,
+    final_delay: Duration,
+    threshold: usize,
+    confirmations: u8,
+    pub(crate) skip_empty_dirs: bool,
+}
+
+impl Default for DeletePolicy {
+    fn default() -> Self {
+        Self {
+            delay: FINAL_WAIT,
+            final_delay: FINAL_WAIT,
+            threshold: BULK_FILES,
+            confirmations: 3,
+            skip_empty_dirs: true,
+        }
+    }
+}
+
+impl DeletePolicy {
+    pub(crate) fn from_settings(s: &crate::settings::Settings) -> Self {
+        Self {
+            delay: Duration::from_secs(u64::from(s.safe_delete_delay_secs())),
+            final_delay: Duration::from_secs(u64::from(s.safe_delete_final_delay_secs())),
+            threshold: s.safe_delete_large_threshold() as usize,
+            confirmations: s.safe_delete_large_confirmations() as u8,
+            skip_empty_dirs: s.safe_delete_skip_empty_dirs(),
+        }
+    }
+}
+
 /// File count from one snapshot, or a lower bound if some entries could not
 /// safely be examined. Links count as one entry, not as their targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,9 +68,14 @@ pub(crate) enum DeleteCount {
 
 impl DeleteCount {
     /// An incomplete count is never evidence that the operation is small.
+    #[cfg(test)]
     pub(crate) fn is_large(self) -> bool {
+        self.is_large_for(BULK_FILES)
+    }
+
+    fn is_large_for(self, threshold: usize) -> bool {
         match self {
-            Self::Exact(n) => n >= BULK_FILES,
+            Self::Exact(n) => n >= threshold,
             Self::AtLeast(_) => true,
         }
     }
@@ -69,10 +113,16 @@ pub(crate) struct DeleteGuard {
     step: u8,
     unlock: Instant,
     consumed: bool,
+    policy: DeletePolicy,
 }
 
 impl DeleteGuard {
+    #[cfg(test)]
     pub(crate) fn new(now: Instant) -> Self {
+        Self::with_policy(now, DeletePolicy::default())
+    }
+
+    pub(crate) fn with_policy(now: Instant, policy: DeletePolicy) -> Self {
         Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             count: None,
@@ -80,6 +130,7 @@ impl DeleteGuard {
             step: 1,
             unlock: now,
             consumed: false,
+            policy,
         }
     }
 
@@ -103,10 +154,10 @@ impl DeleteGuard {
     /// spent scanning is not part of the final confirmation delay.
     pub(crate) fn set_count(&mut self, count: DeleteCount, now: Instant) {
         if self.is_counting() {
-            let large = count.is_large();
+            let large = count.is_large_for(self.policy.threshold);
             self.count = Some(count);
-            self.total = Some(if large { 3 } else { 1 });
-            self.unlock = if large { now } else { now + FINAL_WAIT };
+            self.total = Some(if large { self.policy.confirmations } else { 1 });
+            self.unlock = if large { now } else { now + self.policy.delay };
         }
     }
 
@@ -147,7 +198,7 @@ impl DeleteGuard {
         }
         self.step += 1;
         if self.total == Some(self.step) {
-            self.unlock = now + FINAL_WAIT;
+            self.unlock = now + self.policy.final_delay;
         }
         Advance::Next
     }
@@ -313,6 +364,29 @@ mod tests {
         assert!(!g.locked(second + FINAL_WAIT));
         assert_eq!(g.advance(second + FINAL_WAIT), Advance::Confirmed);
         assert_eq!(g.advance(second + FINAL_WAIT), Advance::Locked);
+    }
+
+    #[test]
+    fn custom_policy_changes_threshold_clicks_and_waits_but_unknown_stays_large() {
+        let now = Instant::now();
+        let policy = DeletePolicy {
+            delay: Duration::from_secs(1),
+            final_delay: Duration::from_secs(4),
+            threshold: 5,
+            confirmations: 2,
+            skip_empty_dirs: false,
+        };
+        let mut small = DeleteGuard::with_policy(now, policy);
+        small.set_count(DeleteCount::Exact(4), now);
+        assert_eq!(small.advance(now), Advance::Locked);
+        assert_eq!(small.advance(now + policy.delay), Advance::Confirmed);
+        for count in [DeleteCount::Exact(5), DeleteCount::AtLeast(0)] {
+            let mut bulk = DeleteGuard::with_policy(now, policy);
+            bulk.set_count(count, now);
+            assert_eq!(bulk.advance(now), Advance::Next);
+            assert_eq!(bulk.advance(now + policy.delay), Advance::Locked);
+            assert_eq!(bulk.advance(now + policy.final_delay), Advance::Confirmed);
+        }
     }
 
     #[test]

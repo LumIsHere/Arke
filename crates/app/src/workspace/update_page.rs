@@ -252,7 +252,7 @@ fn body(
         by_hand,
     } = facts;
     // Scoop or winget owns the exe: channels and checks don't apply, point at its command instead.
-    if let Some(manager) = update::package_manager() {
+    if source && let Some(manager) = update::package_manager() {
         // Installed from a release's package with no repository to update it from: say how to
         // add one, or the command above finds nothing new.
         let repository = update::repository_missing().then(|| {

@@ -218,6 +218,8 @@ settings! {
         tags_on tag_names
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
         win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle
+        safe_delete_delay_secs safe_delete_large_threshold safe_delete_large_confirmations
+        safe_delete_final_delay_secs safe_delete_skip_empty_dirs
         warn_extension_change queue_same_drive verify_copies external_copy double_click_up
         folder_sizes hide_dotfiles show_protected single_click point_to_select archives_as_folders show_checkboxes
         status_chip group_rows group_folders_own details_tree full_dates show_modified show_created column_widths

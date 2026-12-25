@@ -127,7 +127,8 @@ pub fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div
             }),
             // The gray fill is translucent: no border over it, which would darken its edge.
             CheckState::Checked | CheckState::Mixed => {
-                d.bg(fill).border_color(if enabled { fill } else { theme::clear() })
+                let background = if enabled { theme::signal_fill() } else { fill.into() };
+                d.bg(background).border_color(if enabled { fill } else { theme::clear() })
             }
         })
         .map(|d| match state {
@@ -154,11 +155,11 @@ pub fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div
                 (theme::wash(), theme::wash_strong())
             };
             d.group_hover(group.clone(), move |s| {
-                let s = s.bg(hover);
+                let s = if filled { s.bg(theme::signal_hover_fill()) } else { s.bg(hover) };
                 if filled { s.border_color(hover) } else { s }
             })
             .group_active(group, move |s| {
-                let s = s.bg(pressed);
+                let s = if filled { s.bg(theme::signal_pressed_fill()) } else { s.bg(pressed) };
                 if filled { s.border_color(pressed) } else { s }
             })
         })

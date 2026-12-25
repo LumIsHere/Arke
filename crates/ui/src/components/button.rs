@@ -6,8 +6,8 @@
 //! larger ones of dialogs, the quiet ones of the context bar and the subtle ones of lists.
 
 use gpui::{
-    AnyView, App, ClickEvent, Div, ElementId, FocusHandle, Pixels, Rgba, SharedString, Stateful,
-    StyleRefinement, Window, div, prelude::*, svg,
+    AnyView, App, Background, ClickEvent, Div, ElementId, FocusHandle, Pixels, Rgba, SharedString,
+    Stateful, StyleRefinement, Window, div, prelude::*, svg,
 };
 
 use super::{ClickHandler, TooltipBuilder};
@@ -272,7 +272,7 @@ impl Button {
                 (ButtonVariant::Primary | ButtonVariant::Danger, false) => {
                     d.bg(theme::fill_disabled())
                 }
-                (ButtonVariant::Primary, true) => d.bg(theme::signal()),
+                (ButtonVariant::Primary, true) => d.bg(theme::signal_fill()),
                 (ButtonVariant::Danger, true) => d.bg(theme::danger()),
                 (ButtonVariant::Standard, true) => d.border_1().border_color(theme::line_strong()),
                 (ButtonVariant::DangerOutline, true) => d.border_1().border_color(theme::danger()),
@@ -357,8 +357,8 @@ struct Look {
     /// The icon's color at rest (it takes `hover_text` under the pointer).
     icon_color: Rgba,
     /// The fill under the pointer, and while pressed.
-    hover: Rgba,
-    pressed: Rgba,
+    hover: Background,
+    pressed: Background,
 }
 
 impl Look {
@@ -395,16 +395,19 @@ impl Look {
                 text
             };
         let (hover, pressed) = match style {
-            ButtonVariant::Primary => (theme::accent_hover(), theme::accent_pressed()),
-            ButtonVariant::Danger => (theme::danger_hover(), theme::danger_pressed()),
+            ButtonVariant::Primary => (theme::signal_hover_fill(), theme::signal_pressed_fill()),
+            ButtonVariant::Danger => (theme::danger_hover().into(), theme::danger_pressed().into()),
             ButtonVariant::Standard | ButtonVariant::Quiet | ButtonVariant::QuietDanger => {
-                (theme::wash(), theme::wash_strong())
+                (theme::wash().into(), theme::wash_strong().into())
             }
             // They hover at the strong wash already: pressing keeps it.
             ButtonVariant::Subtle | ButtonVariant::Soft => {
-                (theme::wash_strong(), theme::wash_strong())
+                (theme::wash_strong().into(), theme::wash_strong().into())
             }
-            ButtonVariant::DangerOutline => (theme::danger_surface(), theme::danger_surface()),
+            ButtonVariant::DangerOutline => (
+                theme::danger_surface().into(),
+                theme::danger_surface().into(),
+            ),
         };
         Self {
             height,

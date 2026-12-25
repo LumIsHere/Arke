@@ -17,7 +17,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ use crate::types::WindowRef;
 use crate::windows::fileops::Com;
 use arke_core::wide;
 
+mod folder_icon;
+
 /// Starts arke.exe as a one-shot file dialog: no window of its own, no tray, no settings.
 pub const PICK_ARG: &str = "--pick-file";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -48,6 +50,12 @@ struct Request {
     /// Arke's window, which owns the dialog.
     owner: Option<WindowRef>,
     pick: PickRequest,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FolderIconRequest {
+    owner: Option<WindowRef>,
+    folder_icon: PathBuf,
 }
 
 /// The chosen file (`None` on cancel), or why the dialog failed.
@@ -61,16 +69,19 @@ struct Reply {
 /// Entry point of `arke.exe --pick-file`: one request in, one reply out.
 pub fn run() {
     let mut line = String::new();
-    let request = std::io::stdin()
-        .read_line(&mut line)
-        .ok()
-        .and_then(|_| serde_json::from_str::<Request>(&line).ok());
-    let reply = Reply {
-        result: match request {
-            Some(request) => show(&request.pick, request.owner).map_err(|e| e.to_string()),
-            None => Err("bad request".into()),
-        },
+    let read = std::io::stdin().read_line(&mut line);
+    let result = if read.is_err() {
+        Err("bad request".into())
+    } else if let Ok(request) = serde_json::from_str::<FolderIconRequest>(&line) {
+        folder_icon::choose(&request.folder_icon, request.owner)
+            .map(|changed| changed.then_some(request.folder_icon))
+            .map_err(|e| e.to_string())
+    } else if let Ok(request) = serde_json::from_str::<Request>(&line) {
+        show(&request.pick, request.owner).map_err(|e| e.to_string())
+    } else {
+        Err("bad request".into())
     };
+    let reply = Reply { result };
     if let Ok(text) = serde_json::to_string(&reply) {
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{text}").and_then(|()| out.flush());
@@ -160,6 +171,30 @@ pub fn pick(
         pick: pick.clone(),
     })
     .map_err(PlatformError::Encode)?;
+    request_dialog(request, owner)
+}
+
+/// Whether a folder is a candidate for the native Change Icon dialog; no disk reads.
+pub fn can_change_folder_icon(folder: &Path) -> bool {
+    folder_icon::candidate(folder)
+}
+
+/// Show and apply the folder icon choice in a helper process; false on Cancel.
+/// As with the file picker, call from a background thread.
+pub fn change_folder_icon(folder: &Path, owner: Option<WindowRef>) -> Result<bool, PlatformError> {
+    debug_assert!(!arke_core::fs::is_ui_thread());
+    let request = serde_json::to_string(&FolderIconRequest {
+        owner,
+        folder_icon: folder.to_path_buf(),
+    })
+    .map_err(PlatformError::Encode)?;
+    request_dialog(request, owner).map(|result| result.is_some())
+}
+
+fn request_dialog(
+    request: String,
+    owner: Option<WindowRef>,
+) -> Result<Option<PathBuf>, PlatformError> {
     let mut child = Command::new(crate::paths::own_exe()?)
         .arg(PICK_ARG)
         .stdin(Stdio::piped())

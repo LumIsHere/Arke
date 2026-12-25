@@ -1046,6 +1046,22 @@ impl Explorer {
                 C::CopyRelativePath,
             ));
         }
+        // The native icon chooser is only offered for a single ordinary Windows folder.
+        // The background helper checks the real filesystem before opening and before writing.
+        #[cfg(windows)]
+        if single
+            && *is_dir
+            && !self.target_is_link(path)
+            && !arke_core::archive_path::in_archive(path)
+            && !arke_core::site::off_disk(path)
+            && crate::platform::windows::picker::can_change_folder_icon(path)
+        {
+            entries.push(item(
+                t!("menu.change_folder_icon"),
+                None,
+                C::ChangeFolderIcon,
+            ));
+        }
         entries.extend([
             item(
                 lab("reveal", super::reveal_in_file_manager_label()),
@@ -1495,6 +1511,7 @@ const fn local_only(command: &MenuCommand) -> bool {
             | C::RevealInExplorer
             | C::OpenInNewWindow
             | C::Properties
+            | C::ChangeFolderIcon
             | C::OpenWith(_)
             | C::OpenWithType(_)
             | C::Shell(_)
